@@ -16,6 +16,7 @@
 // ---- modulos externos ----
 int x360_init(void);
 int x360_read(unsigned *pad, int *lx, int *ly, int *rx, int *ry);
+int x360_status(void);
 void audio_init(void);
 void audio_update(void);
 void sfx(int id);
@@ -38,7 +39,7 @@ enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ER
 #define WHITE COL(255, 255, 255)
 #define PI2 6.28318f
 
-enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP };
+enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP, S_TEST };
 enum { V_CAR, V_FUSCA, V_PICKUP, V_BUS, V_TRUCK, V_MOTO, NV };
 enum { K_WHEEL, K_HOOD, K_DOOR, K_TRUNK, K_BUMPER, K_ENGINE, K_BATT, NK };
 
@@ -732,6 +733,35 @@ static void drawHands(float bob, float ext, int tool) {
     BC(-0.30f, -0.28f + u, 1.22f + d, 0.012f, 0.015f, 0.1f, 230, 190, 60);
 }
 
+// ================= Radio da oficina (da para mirar e usar) =================
+static const float RDX = -6.9f, RDY = 0.95f, RDZ = 3.0f;
+
+static void drawRadio(unsigned frame) {
+    BX(RDX, 0.35f, RDZ, 0.5f, 0.35f, 0.6f, 120, 85, 50);                 // caixote
+    BX(RDX, 0.37f, RDZ, 0.52f, 0.02f, 0.62f, 90, 62, 35);
+    BX(RDX, RDY, RDZ, 0.16f, 0.2f, 0.45f, 40, 40, 50);                   // corpo
+    BX(RDX, RDY + 0.24f, RDZ, 0.03f, 0.03f, 0.3f, 170, 170, 180);        // alca
+    BX(RDX - 0.05f, RDY + 0.5f, RDZ + 0.38f, 0.01f, 0.3f, 0.01f, 200, 200, 210); // antena
+    BX(RDX + 0.17f, RDY - 0.02f, RDZ - 0.24f, 0.02f, 0.11f, 0.11f, 20, 20, 24);  // alto-falantes
+    BX(RDX + 0.17f, RDY - 0.02f, RDZ + 0.24f, 0.02f, 0.11f, 0.11f, 20, 20, 24);
+    int on = radio_state();
+    BX(RDX + 0.17f, RDY + 0.1f, RDZ, 0.02f, 0.04f, 0.1f, on ? 60 : 30, on ? 230 : 60, on ? 100 : 40); // visor
+    if (on)
+        for (int k = 0; k < 4; k++) { // barrinhas de som
+            float h = 0.02f + 0.03f * (float)((frame / 5 + k * 3) % 4);
+            BX(RDX + 0.17f, RDY - 0.1f + h, RDZ - 0.09f + k * 0.06f, 0.015f, h, 0.02f, 255, 200, 60);
+        }
+}
+
+static int aimRadio(void) {
+    float s, u, d;
+    tr(RDX, RDY, RDZ, &s, &u, &d);
+    if (d < 0.3f || d > 6.0f) return 0;
+    float sx = s / d * FOC, sy = u / d * FOC;
+    float r = 0.5f / d * FOC;
+    return sqrtf(sx * sx + sy * sy) - r < 30.0f;
+}
+
 // ================= Mira =================
 static int aim(void) {
     int best = -1;
@@ -885,10 +915,10 @@ static void screenTitle(int menu, unsigned frame) {
     ptext(34, 40, "OFICINA", 5, COL(255, 230, 0));
     ptext(34, 84, "PS2", 5, WHITE);
     rect(34, 128, 284, 132, COL(230, 180, 30));
-    static const char *it[3] = {"COMECAR", "TUTORIAL", "LOJA DE PECAS"};
-    for (int i = 0; i < 3; i++) {
-        int y = 160 + i * 52;
-        if (i == menu) { rect(28, y - 8, 290, y + 34, COL(70, 90, 160)); ptext(36, y, ">", 3, COL(255, 230, 0)); }
+    static const char *it[4] = {"COMECAR", "TUTORIAL", "LOJA DE PECAS", "CONTROLE"};
+    for (int i = 0; i < 4; i++) {
+        int y = 150 + i * 46;
+        if (i == menu) { rect(28, y - 6, 290, y + 32, COL(70, 90, 160)); ptext(36, y, ">", 3, COL(255, 230, 0)); }
         ptext(66, y, it[i], 3, i == menu ? COL(255, 230, 0) : WHITE);
     }
     ptext(34, 336, VN[t], 2, COL(180, 200, 255));
@@ -905,7 +935,7 @@ static void screenTuto(int page) {
         {"L1 E R1 TROCAM DE CHAVE.", "PHILIPS: CAPO, PORTAS, PARACHOQUES", "CHAVE DE RODA: RODAS", "CATRACA: MOTOR E BATERIA"},
         {"X AFROUXA UM PARAFUSO.", "TUDO SOLTO? X TIRA A PECA.", "PARA APERTAR: SEGURE QUADRADO", "E GIRE O ANALOGICO DIREITO."},
         {"SELECT ABRE A LOJA DE PECAS.", "COMPRE A PECA DO SEU VEICULO.", "COM A PECA NO ESTOQUE, MIRE NO", "ESPACO VAZIO E APERTE BOLINHA."},
-        {"R3 LIGA E DESLIGA O RADIO.", "L3 PULA PARA OUTRA MUSICA.", "TRIANGULO MELHORA A OFICINA.", "START ABRE A LISTA DE CARROS."}};
+        {"MIRE NO RADIO E APERTE BOLINHA.", "QUADRADO NO RADIO: OUTRA MUSICA.", "R3 E L3 TAMBEM FUNCIONAM.", "TRIANGULO MELHORA A OFICINA."}};
     bg();
     panel(30, 20, W - 60, 70);
     char buf[40];
@@ -1013,6 +1043,41 @@ static void screenShop(int tab, int shsel, int money, int level) {
     endframe();
 }
 
+static void screenTest(unsigned pr, int lx, int ly, int rx, int ry, int xs) {
+    char buf[64];
+    bg();
+    panel(10, 8, W - 20, 50);
+    ptext(24, 18, "TESTE DO CONTROLE", 3, COL(255, 230, 0));
+    for (int s = 0; s < 2; s++) {
+        int cx = s ? 450 : 190, cy = 150, vx = s ? rx : lx, vy = s ? ry : ly;
+        panel(cx - 90, cy - 80, 180, 160);
+        rect(cx - 60, cy - 1, cx + 60, cy + 1, COL(90, 94, 115));
+        rect(cx - 1, cy - 60, cx + 1, cy + 60, COL(90, 94, 115));
+        int dx = (vx - 128) * 60 / 128, dy = (vy - 128) * 60 / 128;
+        rect(cx + dx - 6, cy + dy - 6, cx + dx + 6, cy + dy + 6, COL(255, 230, 0));
+        ptext(cx - 80, 238, s ? "ANALOGICO DIREITO" : "ANALOGICO ESQUERDO", 1, WHITE);
+        sprintf(buf, "%d  %d", vx, vy);
+        ptext(cx - 80, 252, buf, 1, COL(180, 200, 255));
+    }
+    static const struct { unsigned m; const char *n; } B[16] = {
+        {PAD_CROSS, "X"}, {PAD_CIRCLE, "O"}, {PAD_SQUARE, "QUADRADO"}, {PAD_TRIANGLE, "TRIANGULO"},
+        {PAD_L1, "L1"}, {PAD_R1, "R1"}, {PAD_L2, "L2"}, {PAD_R2, "R2"},
+        {PAD_L3, "L3"}, {PAD_R3, "R3"}, {PAD_START, "START"}, {PAD_SELECT, "SELECT"},
+        {PAD_UP, "CIMA"}, {PAD_DOWN, "BAIXO"}, {PAD_LEFT, "ESQ"}, {PAD_RIGHT, "DIR"}};
+    for (int i = 0; i < 16; i++) {
+        int x = 16 + (i % 8) * 76, y = 276 + (i / 8) * 26;
+        rect(x, y, x + 72, y + 20, COL(12, 12, 18));
+        rect(x + 1, y + 1, x + 71, y + 19, (pr & B[i].m) ? COL(60, 200, 90) : COL(60, 64, 84));
+        text(x + 4, y + 7, B[i].n, 1, WHITE);
+    }
+    ptext(24, 334, xs == 2 ? "XBOX 360 USB: CONECTADA" : xs == 1 ? "XBOX 360 USB: DRIVER OK, SEM MANETE" : "XBOX 360 USB: DRIVER NAO ATIVO",
+          2, xs == 2 ? COL(90, 230, 110) : COL(255, 160, 90));
+    ptext(24, 362, "SE O PONTO NAO MEXE, O ANALOGICO NAO ESTA CHEGANDO.", 1, COL(200, 200, 215));
+    ptext(24, 376, "NO EMULADOR, MAPEIE A MANETE NAS CONFIGURACOES DELE.", 1, COL(200, 200, 215));
+    hintbar("ST=+|SE=VOLTAR");
+    endframe();
+}
+
 // ================= Main =================
 static float ax(int v) {
     float f = (v - 128) / 128.0f;
@@ -1021,15 +1086,40 @@ static float ax(int v) {
 
 static int toolsfx(int t) { return t == 0 ? SFX_PHILIPS : t == 1 ? SFX_WHEEL : SFX_RATCHET; }
 
+// navegacao de menu: direcional OU analogico esquerdo, com repeticao ao segurar
+static unsigned mprev = 0;
+static int mhold = 0;
+static unsigned menuNav(unsigned pr, int lx, int ly) {
+    unsigned m = pr & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+    if (ly < 64) m |= PAD_UP;
+    if (ly > 192) m |= PAD_DOWN;
+    if (lx < 64) m |= PAD_LEFT;
+    if (lx > 192) m |= PAD_RIGHT;
+    unsigned h = m & ~mprev;
+    if (m && m == mprev) { mhold++; if (mhold > 18 && (mhold % 5) == 0) h |= m; }
+    else mhold = 0;
+    mprev = m;
+    return h;
+}
+
 int main(void) {
     SifInitRpc(0);
     SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:PADMAN", 0, NULL);
     padInit(0);
     padPortOpen(0, 0, padBuf);
-    while (padGetState(0, 0) != PAD_STATE_STABLE && padGetState(0, 0) != PAD_STATE_FINDCTP1) {}
-    padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK);
-    while (padGetReqState(0, 0) == PAD_RSTAT_BUSY) {}
+    {
+        int st;
+        do { st = padGetState(0, 0); } while (st != PAD_STATE_DISCONN && st != PAD_STATE_STABLE && st != PAD_STATE_FINDCTP1);
+        int modes = padInfoMode(0, 0, PAD_MODETABLE, -1);
+        int dual = 0;
+        for (int i = 0; i < modes; i++) if (padInfoMode(0, 0, PAD_MODETABLE, i) == PAD_TYPE_DUALSHOCK) dual = 1;
+        if (dual) { // liga os analogicos
+            padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK);
+            while (padGetReqState(0, 0) == PAD_RSTAT_BUSY) {}
+            do { st = padGetState(0, 0); } while (st != PAD_STATE_DISCONN && st != PAD_STATE_STABLE && st != PAD_STATE_FINDCTP1);
+        }
+    }
     int xok = x360_init();
     audio_init();
 
@@ -1045,7 +1135,7 @@ int main(void) {
     int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0;
     int shtab = 0, shsel = 0, shopback = S_TITLE, tpage = 0, talkJob = 0, talkT = 0;
     int money = 1000, level = 0, act = 0, haveAng = 0, tool = 0, warn = 0, warnk = 0, tq = 0;
-    float lastAng = 0, prog = 0;
+    float lastAng = 0, prog = 0, stickx = 0, sticky = 0;
     unsigned prev = 0, frame = 0;
     srand(1234);
     buildVehicle(V_CAR);
@@ -1056,7 +1146,8 @@ int main(void) {
         struct padButtonStatus b;
         unsigned pr = 0;
         int lx = 128, ly = 128, rx = 128, ry = 128;
-        if (padGetState(0, 0) == PAD_STATE_STABLE && padRead(0, 0, &b)) {
+        int ps = padGetState(0, 0);
+        if ((ps == PAD_STATE_STABLE || ps == PAD_STATE_FINDCTP1) && padRead(0, 0, &b)) {
             pr = 0xffff ^ b.btns;
             lx = b.ljoy_h; ly = b.ljoy_v; rx = b.rjoy_h; ry = b.rjoy_v;
         }
@@ -1071,35 +1162,42 @@ int main(void) {
         }
         unsigned hit = pr & ~prev;
         prev = pr;
+        unsigned mh = menuNav(pr, lx, ly); // cima/baixo/esq/dir do menu (direcional ou analogico)
         prims = 0;
         if (hit & PAD_R3) radio_toggle();
         if (hit & PAD_L3) radio_next();
 
         if (state == S_TITLE) {
-            if (hit & PAD_UP)   { menu = (menu + 2) % 3; sfx(SFX_BLIP); }
-            if (hit & PAD_DOWN) { menu = (menu + 1) % 3; sfx(SFX_BLIP); }
+            if (mh & PAD_UP)   { menu = (menu + 3) % 4; sfx(SFX_BLIP); }
+            if (mh & PAD_DOWN) { menu = (menu + 1) % 4; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) {
                 sfx(SFX_CLICK);
                 if (menu == 0) state = S_LIST;
                 else if (menu == 1) { tpage = 0; state = S_TUTO; }
-                else { shopback = S_TITLE; shtab = 0; shsel = 0; shopBuild(shtab); state = S_SHOP; }
+                else if (menu == 2) { shopback = S_TITLE; shtab = 0; shsel = 0; shopBuild(shtab); state = S_SHOP; }
+                else state = S_TEST;
             }
             screenTitle(menu, frame);
             continue;
         }
+        if (state == S_TEST) {
+            if ((pr & PAD_START) && (pr & PAD_SELECT)) state = S_TITLE;
+            screenTest(pr, lx, ly, rx, ry, xok ? x360_status() : 0);
+            continue;
+        }
         if (state == S_TUTO) {
-            if (hit & (PAD_RIGHT | PAD_R1)) { if (tpage < 5) tpage++; sfx(SFX_BLIP); }
-            if (hit & (PAD_LEFT | PAD_L1))  { if (tpage > 0) tpage--; sfx(SFX_BLIP); }
+            if ((mh & PAD_RIGHT) || (hit & PAD_R1)) { if (tpage < 5) tpage++; sfx(SFX_BLIP); }
+            if ((mh & PAD_LEFT) || (hit & PAD_L1))  { if (tpage > 0) tpage--; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) { if (tpage < 5) tpage++; else state = S_TITLE; sfx(SFX_BLIP); }
             if (hit & PAD_CIRCLE) state = S_TITLE;
             screenTuto(tpage);
             continue;
         }
         if (state == S_SHOP) {
-            if (hit & PAD_UP)   { shsel = (shsel + SN - 1) % SN; sfx(SFX_BLIP); }
-            if (hit & PAD_DOWN) { shsel = (shsel + 1) % SN; sfx(SFX_BLIP); }
-            if (hit & PAD_R1) { shtab = (shtab + 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
-            if (hit & PAD_L1) { shtab = (shtab + NV - 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
+            if (mh & PAD_UP)   { shsel = (shsel + SN - 1) % SN; sfx(SFX_BLIP); }
+            if (mh & PAD_DOWN) { shsel = (shsel + 1) % SN; sfx(SFX_BLIP); }
+            if ((hit & PAD_R1) || (mh & PAD_RIGHT)) { shtab = (shtab + 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
+            if ((hit & PAD_L1) || (mh & PAD_LEFT))  { shtab = (shtab + NV - 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) {
                 int pc = SP[shsel].price * (10 - level) / 10;
                 if (money >= pc && inv[shtab][shsel] < 9) { money -= pc; inv[shtab][shsel]++; sfx(SFX_BUY); }
@@ -1111,8 +1209,8 @@ int main(void) {
         }
         if (state == S_LIST) {
             if (hit & PAD_SELECT) { shopback = S_LIST; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
-            if (hit & PAD_UP)   { lsel = (lsel + NJ - 1) % NJ; sfx(SFX_BLIP); }
-            if (hit & PAD_DOWN) { lsel = (lsel + 1) % NJ; sfx(SFX_BLIP); }
+            if (mh & PAD_UP)   { lsel = (lsel + NJ - 1) % NJ; sfx(SFX_BLIP); }
+            if (mh & PAD_DOWN) { lsel = (lsel + 1) % NJ; sfx(SFX_BLIP); }
             if ((hit & PAD_CROSS) && !J[lsel].done) {
                 talkJob = lsel; talkT = 0; cur = -1;
                 showVehicle(J[lsel].type, J[lsel].r, J[lsel].g, J[lsel].b);
@@ -1152,6 +1250,7 @@ int main(void) {
 
         setcam();
         int sel = aim();
+        int radioAim = (sel < 0) ? aimRadio() : 0;
         int tighten = 0;
         if (sel >= 0) {
             Part *p = &P[sel];
@@ -1162,22 +1261,28 @@ int main(void) {
         }
         if (tighten) {
             Part *p = &P[sel];
-            float sx = (rx - 128) / 128.0f, sy = (128 - ry) / 128.0f;
-            if (sqrtf(sx * sx + sy * sy) > 0.6f) {
+            // usa o analogico que mais mexer (direito ou esquerdo); qualquer sentido de giro conta
+            float sxr = (rx - 128) / 128.0f, syr = (128 - ry) / 128.0f;
+            float sxl = (lx - 128) / 128.0f, syl = (128 - ly) / 128.0f;
+            float sx = sxr, sy = syr;
+            if (sxl * sxl + syl * syl > sxr * sxr + syr * syr) { sx = sxl; sy = syl; }
+            stickx = sx; sticky = sy;
+            if (sqrtf(sx * sx + sy * sy) > 0.4f) {
                 float a = atan2f(sy, sx);
                 if (haveAng) {
                     float dd = a - lastAng;
                     while (dd > 3.14159f) dd -= PI2;
                     while (dd < -3.14159f) dd += PI2;
-                    if (dd < 0) prog += -dd;
+                    prog += fabsf(dd);
                 }
                 lastAng = a;
                 haveAng = 1;
             } else haveAng = 0;
-            int q = (int)(prog / 1.5708f);
+            if (hit & PAD_CIRCLE) prog += 1.6f; // sem analogico? aperte bolinha varias vezes
+            int q = (int)prog;
             if (q != tq) { if (q > tq) sfx(toolsfx(tool)); tq = q; }
-            if (prog >= PI2) { p->tight++; prog = 0; tq = 0; haveAng = 0; act = 12; sfx(SFX_CLICK); }
-        } else { prog = 0; haveAng = 0; tq = 0; }
+            if (prog >= 3.14159f) { p->tight++; prog = 0; tq = 0; haveAng = 0; act = 12; sfx(SFX_CLICK); }
+        } else { prog = 0; haveAng = 0; tq = 0; stickx = 0; sticky = 0; }
 
         // Olhar e andar
         if (!tighten) {
@@ -1210,7 +1315,7 @@ int main(void) {
         if (sel >= 0) {
             Part *p = &P[sel];
             int need = KTOOL[p->kind];
-            if (hit & PAD_CROSS) {
+            if ((hit & PAD_CROSS) && !tighten) {
                 if (p->st != 2) {
                     if (p->tight > 0) {
                         if (tool == need) { p->tight--; act = 12; sfx(toolsfx(tool)); }
@@ -1219,7 +1324,7 @@ int main(void) {
                 }
             }
             if ((hit & PAD_SQUARE) && p->st == 2) { p->st = p->old; p->tight = 0; act = 12; sfx(SFX_CLICK); }
-            if (hit & PAD_CIRCLE) {
+            if ((hit & PAD_CIRCLE) && !tighten) {
                 if (p->st == 2) {
                     if (inv[vtype][sel] > 0) { inv[vtype][sel]--; p->st = 0; p->tight = 0; p->open = 0; act = 12; sfx(SFX_CLICK); }
                     else { warn = 120; warnk = 1; sfx(SFX_ERR); }
@@ -1227,6 +1332,10 @@ int main(void) {
                     p->open = !p->open; act = 12; sfx(p->open ? SFX_OPEN : SFX_CLOSE);
                 }
             }
+        }
+        if (radioAim) { // radio da oficina
+            if (hit & PAD_CIRCLE) { radio_toggle(); sfx(SFX_CLICK); }
+            if (hit & PAD_SQUARE) { radio_next(); sfx(SFX_CLICK); }
         }
         if ((hit & PAD_TRIANGLE) && level < 3 && money >= 300 * (level + 1)) {
             money -= 300 * (level + 1);
@@ -1257,12 +1366,14 @@ int main(void) {
         roomLines();
         drawVehicle();
         drawUpgrades(level);
+        drawRadio(frame);
         flush(1);
         if (sel >= 0) {
             float cx, cy, cz, hx, hy, hz;
             partBox(sel, &cx, &cy, &cz, &hx, &hy, &hz);
             wirebox(cx, cy, cz, hx + 0.03f, hy + 0.03f, hz + 0.03f, COL(255, 230, 0));
         }
+        if (radioAim) wirebox(RDX, RDY, RDZ, 0.2f, 0.25f, 0.5f, COL(255, 230, 0));
         float bob = (moved > 0.0f) ? sinf(frame * 0.3f) * 0.012f : 0.0f;
         float ext = 0.0f;
         if (act > 0) { ext = sinf(act / 12.0f * 3.14159f) * 0.25f; act--; }
@@ -1291,13 +1402,30 @@ int main(void) {
             if (warnk == 1) ctext(236, "SEM PECA - COMPRE NA LOJA (SELECT)", 2, COL(255, 90, 70));
             else if (sel >= 0) { sprintf(buf, "USE A CHAVE: %s", TN[KTOOL[P[sel].kind]]); ctext(236, buf, 2, COL(255, 90, 70)); }
         }
+        if (radioAim) {
+            panel(120, 322, 400, 86);
+            ptext(134, 332, "RADIO", 2, WHITE);
+            ptext(134, 358, radio_state() ? "LIGADO" : "DESLIGADO", 1, radio_state() ? COL(90, 230, 110) : COL(200, 200, 200));
+            ptext(134, 374, "BOLINHA: LIGAR/DESLIGAR", 1, COL(180, 200, 255));
+            ptext(134, 388, "QUADRADO: PROXIMA MUSICA", 1, COL(180, 200, 255));
+        }
         if (sel >= 0) {
             Part *p = &P[sel];
             if (p->st != 2 && p->tight < p->nb) {
-                ctext(262, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
-                ctext(284, "SEGURE QUADRADO E GIRE O ANALOGICO DIREITO", 1, WHITE);
-                rect(W / 2 - 102, 298, W / 2 + 102, 312, COL(12, 12, 18));
-                rect(W / 2 - 100, 300, W / 2 - 100 + (int)(200.0f * prog / PI2), 310, COL(80, 230, 100));
+                if (tool != KTOOL[p->kind]) {
+                    sprintf(buf, "TROQUE A CHAVE (L1/R1): %s", TN[KTOOL[p->kind]]);
+                    ctext(262, buf, 2, COL(255, 120, 80));
+                } else {
+                    ctext(246, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
+                    ctext(268, "SEGURE QUADRADO E GIRE O ANALOGICO", 1, WHITE);
+                    ctext(280, "OU APERTE BOLINHA VARIAS VEZES", 1, COL(200, 200, 215));
+                    rect(W / 2 - 102, 296, W / 2 + 102, 312, COL(12, 12, 18));
+                    rect(W / 2 - 100, 298, W / 2 - 100 + (int)(200.0f * prog / 3.14159f), 310, COL(80, 230, 100));
+                    rect(W / 2 + 120, 250, W / 2 + 170, 312, COL(12, 12, 18)); // indicador do analogico
+                    rect(W / 2 + 122, 252, W / 2 + 168, 310, COL(60, 64, 84));
+                    int dx = (int)(stickx * 20.0f), dy = (int)(-sticky * 20.0f);
+                    rect(W / 2 + 145 + dx - 3, 281 + dy - 3, W / 2 + 145 + dx + 3, 281 + dy + 3, COL(255, 230, 0));
+                }
             }
             panel(120, 322, 400, 86);
             ptext(134, 332, p->name, 2, WHITE);
