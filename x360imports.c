@@ -34,5 +34,4 @@ I_sceUsbdScanStaticDescriptor
 I_sceUsbdOpenPipe
 I_sceUsbdClosePipe
 I_sceUsbdTransferPipe
-I_sceUsbdControlTransfer
 usbd_IMPORTS_end
