@@ -39,7 +39,7 @@ enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ER
 #define WHITE COL(255, 255, 255)
 #define PI2 6.28318f
 
-enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP, S_TEST };
+enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP, S_TEST, S_PAUSE, S_DELIVER, S_DEALER, S_GARAGE };
 enum { V_CAR, V_FUSCA, V_PICKUP, V_BUS, V_TRUCK, V_MOTO, NV };
 enum { K_WHEEL, K_HOOD, K_DOOR, K_TRUNK, K_BUMPER, K_ENGINE, K_BATT, NK };
 
@@ -131,7 +131,8 @@ static void tr(float x, float y, float z, float *s, float *u, float *d) {
 }
 
 // ================= Faces preenchidas =================
-typedef struct { float x[10], y[10]; int n; float d; u64 c; } Face;
+static int outl = 0;
+typedef struct { float x[10], y[10]; int n; float d; u64 c; int ol; u64 oc; } Face;
 static Face F[MAXF];
 static Face *ord[MAXF];
 static int nf = 0;
@@ -194,6 +195,8 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
     if (R < 0) R = 0; if (G < 0) G = 0; if (B < 0) B = 0;
     if (R > 255) R = 255; if (G > 255) G = 255; if (B > 255) B = 255;
     f->c = COL(R, G, B);
+    f->ol = outl;
+    f->oc = COL(R * 5 / 10, G * 5 / 10, B * 5 / 10);
 }
 
 static int cmp(const void *a, const void *b) {
@@ -210,6 +213,12 @@ static void flush(int sort) {
             gsKit_prim_triangle(gs, f->x[0], f->y[0], f->x[k], f->y[k], f->x[k + 1], f->y[k + 1], 1, f->c);
             tick();
         }
+        if (f->ol)
+            for (int k = 0; k < f->n; k++) {
+                int k2 = (k + 1) % f->n;
+                gsKit_prim_line(gs, f->x[k], f->y[k], f->x[k2], f->y[k2], 1, f->oc);
+                tick();
+            }
     }
     nf = 0;
 }
@@ -360,7 +369,7 @@ static void drawUpgrades(int level) {
 #define MAXP 16
 typedef struct {
     float x, y, z, sx, sy, sz;
-    int kind, price, st, old, nb, tight, open, cover;
+    int kind, price, st, old, nb, tight, open, cover, b0;
     float hinge;
     char name[24];
 } Part;
@@ -381,7 +390,7 @@ static int addPart(int kind, float x, float y, float z, float sx, float sy, floa
     p->price = ((int)(KBASE[kind] * VMUL[BT])) / 10 * 10;
     if (p->price < 10) p->price = 10;
     p->st = 0; p->old = 0; p->nb = KBOLTS[kind]; p->tight = p->nb; p->open = 0;
-    p->cover = cover; p->hinge = hinge;
+    p->cover = cover; p->hinge = hinge; p->b0 = 0;
     strncpy(p->name, nm, 23); p->name[23] = 0;
     return (*BN)++;
 }
@@ -482,10 +491,10 @@ static void buildVehicle(int t) { buildInto(P, &NP, t, 1); }
 static void shopBuild(int t) { buildInto(SP, &SN, t, 0); }
 
 static void resetParts(void) {
-    for (int i = 0; i < NP; i++) { P[i].st = 0; P[i].old = 0; P[i].tight = P[i].nb; P[i].open = 0; }
+    for (int i = 0; i < NP; i++) { P[i].st = 0; P[i].old = 0; P[i].tight = P[i].nb; P[i].open = 0; P[i].b0 = 0; }
 }
 
-static int hitveh(float x, float z) { return x > VX0 && x < VX1 && z > VZ0 && z < VZ1; }
+static int hitveh(float x, float z) { return NP > 0 && x > VX0 && x < VX1 && z > VZ0 && z < VZ1; }
 static int openable(int k) { return k == K_HOOD || k == K_DOOR || k == K_TRUNK; }
 static int hidden(int i) {
     int c = P[i].cover;
@@ -508,6 +517,45 @@ static void partBox(int i, float *cx, float *cy, float *cz, float *hx, float *hy
             *cx = p->x + p->sx; *cz = p->z - p->sx; *hx = 0.04f; *hz = p->sx;
         }
     }
+}
+
+// roda redonda: pneu de 12 lados, parede lateral e calota
+static void wheelRound(float cx, float cy, float cz, float hx, float r, float sgn, int bad) {
+    const int N = 12;
+    int so = outl;
+    outl = 0;
+    int tr_ = bad ? 170 : 35, tg = bad ? 50 : 35, tb = bad ? 40 : 38;
+    for (int i = 0; i < N; i++) { // banda de rodagem
+        float a0 = i * PI2 / N, a1 = (i + 1) * PI2 / N, am = (a0 + a1) * 0.5f;
+        float y0 = cy + r * sinf(a0), z0 = cz + r * cosf(a0), y1 = cy + r * sinf(a1), z1 = cz + r * cosf(a1);
+        float v[4][3] = {{cx - hx, y0, z0}, {cx + hx, y0, z0}, {cx + hx, y1, z1}, {cx - hx, y1, z1}};
+        float nn[3] = {0, sinf(am), cosf(am)};
+        poly(v, tr_, tg, tb, nn, 1, 0);
+    }
+    for (int sd = -1; sd <= 1; sd += 2) {
+        if (fabsf(cx) > 0.05f && (float)sd != sgn) continue; // so o lado de fora (moto mostra os dois)
+        float xo = cx + sd * hx;
+        float nn[3] = {(float)sd, 0, 0};
+        for (int i = 0; i < N; i++) { // parede lateral do pneu
+            float a0 = i * PI2 / N, a1 = (i + 1) * PI2 / N;
+            float ri = r * 0.62f;
+            float v[4][3] = {{xo, cy + ri * sinf(a0), cz + ri * cosf(a0)}, {xo, cy + r * sinf(a0), cz + r * cosf(a0)},
+                             {xo, cy + r * sinf(a1), cz + r * cosf(a1)}, {xo, cy + ri * sinf(a1), cz + ri * cosf(a1)}};
+            poly(v, tr_ + 8, tg + 8, tb + 8, nn, 1, 0);
+        }
+        for (int i = 0; i < N; i += 2) { // calota (leque a partir do centro)
+            float a0 = i * PI2 / N, a1 = (i + 1) * PI2 / N, a2 = (i + 2) * PI2 / N, rr = r * 0.62f;
+            float v[4][3] = {{xo, cy, cz}, {xo, cy + rr * sinf(a0), cz + rr * cosf(a0)},
+                             {xo, cy + rr * sinf(a1), cz + rr * cosf(a1)}, {xo, cy + rr * sinf(a2), cz + rr * cosf(a2)}};
+            poly(v, 190, 190, 200, nn, 1, 0);
+        }
+    }
+    outl = so;
+}
+
+static void glass(float a0, float a1, float a2, float b0, float b1, float b2,
+                  float c0, float c1, float c2, float d0, float d1, float d2) {
+    quad(a0, a1, a2, b0, b1, b2, c0, c1, c2, d0, d1, d2, 45, 75, 105);
 }
 
 #define BP(cx, cy, cz, hx, hy, hz, r, g, b) \
@@ -551,11 +599,7 @@ static void drawPart(int i) {
     float sgn = (cx > 0) ? 1.0f : -1.0f;
     switch (p->kind) {
     case K_WHEEL:
-        BP(cx, cy, cz, hx, hy, hz, 35, 35, 38);
-        BX(cx, cy, cz + hz + 0.01f, hx, hy * 0.85f, 0.01f, 25, 25, 28);
-        BX(cx, cy, cz - hz - 0.01f, hx, hy * 0.85f, 0.01f, 25, 25, 28);
-        BP(cx + sgn * hx * 0.9f, cy, cz, 0.04f, hy * 0.5f, hz * 0.5f, 190, 190, 200);
-        BX(cx + sgn * (hx + 0.02f), cy, cz, 0.02f, 0.04f, 0.04f, 90, 90, 95);
+        wheelRound(cx, cy, cz, hx, hy, sgn, bad);
         break;
     case K_HOOD:
         BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
@@ -611,6 +655,9 @@ static void drawBody(void) {
         BX( 0.4f, 0.78f, 5.4f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
         BX(-0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
         BX( 0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
+        glass(-0.84f, 1.06f, 6.43f, 0.84f, 1.06f, 6.43f, 0.84f, 1.58f, 6.43f, -0.84f, 1.58f, 6.43f);
+        glass(-0.84f, 1.0f, 4.97f, 0.84f, 1.0f, 4.97f, 0.84f, 1.58f, 4.97f, -0.84f, 1.58f, 4.97f);
+        BX(0, 0.66f, 8.02f, 0.45f, 0.06f, 0.02f, 25, 25, 28);
         BX(0, 0.95f, 6.25f, 0.8f, 0.14f, 0.1f, 45, 45, 50);
         BX(-0.4f, 1.1f, 6.05f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
         BX(0, 0.8f, 5.75f, 0.08f, 0.1f, 0.35f, 55, 55, 60);
@@ -632,6 +679,8 @@ static void drawBody(void) {
         BX( 0.35f, 0.78f, 5.6f, 0.25f, 0.12f, 0.2f, 40, 30, 30);
         BX(0, 0.95f, 6.5f, 0.7f, 0.1f, 0.08f, 45, 45, 50);
         BX(-0.35f, 1.05f, 6.25f, 0.12f, 0.12f, 0.02f, 20, 20, 20);
+        glass(-0.7f, 1.0f, 6.45f, 0.7f, 1.0f, 6.45f, 0.7f, 1.42f, 6.42f, -0.7f, 1.42f, 6.42f);
+        glass(-0.7f, 1.0f, 5.47f, 0.7f, 1.0f, 5.47f, 0.7f, 1.42f, 5.5f, -0.7f, 1.42f, 5.5f);
         break;
     case V_PICKUP:
         BX(0, 0.55f, 6, 0.95f, 0.18f, 2.6f, 150, 150, 160);
@@ -650,6 +699,8 @@ static void drawBody(void) {
         BX(-0.4f, 1.35f, 5.75f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
         BX( 0.4f, 1.35f, 5.75f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
         BX(0, 1.2f, 6.85f, 0.85f, 0.14f, 0.08f, 45, 45, 50);
+        glass(-0.9f, 1.15f, 6.9f, 0.9f, 1.15f, 6.9f, 0.9f, 1.85f, 6.9f, -0.9f, 1.85f, 6.9f);
+        glass(-0.9f, 1.15f, 5.62f, 0.9f, 1.15f, 5.62f, 0.9f, 1.85f, 5.62f, -0.9f, 1.85f, 5.62f);
         break;
     case V_BUS:
         BX(0, 0.6f, 6, 1.4f, 0.2f, 3.6f, 150, 150, 160);
@@ -672,6 +723,8 @@ static void drawBody(void) {
         BX(-1.0f, 1.2f, 8.9f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
         BX(-0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
         BX( 0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        glass(-1.35f, 1.2f, 9.42f, 1.35f, 1.2f, 9.42f, 1.35f, 2.3f, 9.42f, -1.35f, 2.3f, 9.42f);
+        glass(-1.3f, 1.3f, 2.47f, 1.3f, 1.3f, 2.47f, 1.3f, 2.3f, 2.47f, -1.3f, 2.3f, 2.47f);
         break;
     case V_TRUCK:
         BX(0, 0.7f, 6, 1.1f, 0.2f, 4.2f, 150, 150, 160);
@@ -687,6 +740,7 @@ static void drawBody(void) {
         BX(0, 1.5f, 9.05f, 1.0f, 0.14f, 0.08f, 45, 45, 50);
         BX(-0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
         BX( 0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        glass(-1.05f, 1.45f, 8.63f, 1.05f, 1.45f, 8.63f, 1.05f, 2.25f, 8.63f, -1.05f, 2.25f, 8.63f);
         break;
     default: // moto
         BX(0, 0.6f, 6.0f, 0.05f, 0.15f, 0.9f, 120, 120, 130);
@@ -702,9 +756,18 @@ static void drawBody(void) {
     }
 }
 
+static void drawShadow(void) {
+    if (NP == 0) return;
+    quad(VX0 + 0.25f, 0.015f, VZ0 + 0.1f, VX1 - 0.25f, 0.015f, VZ0 + 0.1f,
+         VX1 - 0.25f, 0.015f, VZ1 - 0.1f, VX0 + 0.25f, 0.015f, VZ1 - 0.1f, 40, 40, 48);
+}
+
 static void drawVehicle(void) {
+    if (NP == 0) return;
+    outl = 1; // contorno escuro em cada face: visual mais nitido
     drawBody();
     for (int i = 0; i < NP; i++) drawPart(i);
+    outl = 0;
 }
 
 // ================= Maos e ferramentas =================
@@ -805,13 +868,121 @@ static void startjob(int i) {
     CR = J[i].r; CG = J[i].g; CB = J[i].b;
     resetParts();
     int c = 0, want = J[i].nb < NP ? J[i].nb : NP;
-    while (c < want) { int k = rand() % NP; if (P[k].st == 0) { P[k].st = 1; c++; } }
+    while (c < want) { int k = rand() % NP; if (P[k].st == 0) { P[k].st = 1; P[k].b0 = 1; c++; } }
 }
 
 static void showVehicle(int type, int r, int g, int b) {
     buildVehicle(type);
     CR = r; CG = g; CB = b;
     resetParts();
+}
+
+// ================= Garagem, carros usados e entrega =================
+typedef struct { int used, type, r, g, b, value, np; Part parts[MAXP]; } Owned;
+static Owned G[3];
+static int own = -1; // carro da garagem que esta na bancada
+typedef struct { int type, r, g, b, value, price, defects; char brk[MAXP]; } Offer;
+#define NOFF 6
+static Offer D[NOFF];
+static const int VVAL[NV] = {2500, 2800, 4000, 7000, 8000, 1200};
+static int lastPrev = -1;
+
+static Part SVP[MAXP];
+static int SVN = 0, SVT = 0, SVC[3], pushed = 0;
+static float SVB[4];
+
+static void pushVeh(void) {
+    if (pushed) return;
+    memcpy(SVP, P, sizeof(P));
+    SVN = NP; SVT = vtype;
+    SVB[0] = VX0; SVB[1] = VX1; SVB[2] = VZ0; SVB[3] = VZ1;
+    SVC[0] = CR; SVC[1] = CG; SVC[2] = CB;
+    pushed = 1;
+}
+static void popVeh(void) {
+    if (!pushed) return;
+    memcpy(P, SVP, sizeof(P));
+    NP = SVN; vtype = SVT;
+    VX0 = SVB[0]; VX1 = SVB[1]; VZ0 = SVB[2]; VZ1 = SVB[3];
+    CR = SVC[0]; CG = SVC[1]; CB = SVC[2];
+    pushed = 0;
+}
+static void clearVehicle(void) { NP = 0; }
+
+static void saveOwned(void) {
+    if (pushed || own < 0 || !G[own].used) return;
+    memcpy(G[own].parts, P, sizeof(Part) * NP);
+    G[own].np = NP;
+}
+static void loadOwned(int i) {
+    Owned *g = &G[i];
+    buildVehicle(g->type);
+    CR = g->r; CG = g->g; CB = g->b;
+    memcpy(P, g->parts, sizeof(Part) * g->np);
+    NP = g->np;
+    own = i;
+}
+
+static int issuesOf(const Part *a, int n) {
+    int is = 0;
+    for (int i = 0; i < n; i++) {
+        if (a[i].st == 1) is += 1;
+        else if (a[i].st == 2) is += 2;
+        else if (a[i].tight < a[i].nb) is += 1;
+    }
+    return is;
+}
+static int priceFor(int value, int issues) {
+    int v = value * (100 - 8 * issues) / 100;
+    if (v < value / 8) v = value / 8;
+    return v / 10 * 10;
+}
+
+static void genOffer(Offer *o) {
+    static Part tmp[MAXP];
+    int tn = 0;
+    o->type = rand() % NV;
+    o->r = 50 + rand() % 180; o->g = 50 + rand() % 180; o->b = 50 + rand() % 180;
+    buildInto(tmp, &tn, o->type, 0);
+    o->defects = 1 + rand() % (tn < 6 ? tn : 6);
+    memset(o->brk, 0, sizeof(o->brk));
+    int c = 0;
+    while (c < o->defects) { int k = rand() % tn; if (!o->brk[k]) { o->brk[k] = 1; c++; } }
+    o->value = (VVAL[o->type] * (95 + rand() % 11) / 100) / 10 * 10;
+    o->price = (priceFor(o->value, o->defects) * 85 / 100) / 10 * 10;
+}
+static void dealerRefresh(void) { for (int i = 0; i < NOFF; i++) genOffer(&D[i]); }
+
+static void previewOffer(const Offer *o) {
+    buildVehicle(o->type);
+    CR = o->r; CG = o->g; CB = o->b;
+    resetParts();
+    for (int i = 0; i < NP; i++) if (o->brk[i]) P[i].st = 1;
+}
+static void previewOwned(const Owned *g) {
+    buildVehicle(g->type);
+    CR = g->r; CG = g->g; CB = g->b;
+    memcpy(P, g->parts, sizeof(Part) * g->np);
+    NP = g->np;
+}
+
+static void deliverCalc(int c, int *nb0, int *okc, int *bad, int *pay) {
+    int n0 = 0, ok = 0, bd = 0;
+    for (int i = 0; i < NP; i++) {
+        int good = (P[i].st == 0 && P[i].tight == P[i].nb && !P[i].open);
+        if (P[i].b0) { n0++; if (good) ok++; else if (P[i].st == 2 || P[i].tight < P[i].nb) bd++; }
+        else if (!good) bd++;
+    }
+    int base = n0 > 0 ? J[c].pay * ok / n0 : J[c].pay;
+    int p = base - J[c].pay * bd * 15 / 100;
+    if (p < 0) p = 0;
+    *nb0 = n0; *okc = ok; *bad = bd; *pay = p;
+}
+static void markDone(int c) {
+    J[c].done = 1;
+    int all = 1;
+    for (int i = 0; i < NJ; i++) if (!J[i].done) all = 0;
+    if (all) for (int i = 0; i < NJ; i++) J[i].done = 0;
 }
 
 // ================= Interface =================
@@ -900,6 +1071,16 @@ static void orbitCam(float a, float rad, float yawoff, float pit) {
     setcam();
 }
 
+static void scenePreview(unsigned frame) {
+    orbitCam(frame * 0.012f, (VZ1 - VZ0) * 0.55f + 3.5f, -0.42f, -0.22f);
+    gsKit_clear(gs, COL(25, 28, 45));
+    room();
+    drawShadow();
+    flush(0);
+    drawVehicle();
+    flush(1);
+}
+
 static int titleType = -1;
 static void screenTitle(int menu, unsigned frame) {
     int t = (int)((frame / 480) % NV);
@@ -907,6 +1088,7 @@ static void screenTitle(int menu, unsigned frame) {
     orbitCam(frame * 0.012f, (VZ1 - VZ0) * 0.55f + 3.5f, -0.42f, -0.12f);
     gsKit_clear(gs, COL(25, 28, 45));
     room();
+    drawShadow();
     flush(0);
     drawVehicle();
     flush(1);
@@ -915,11 +1097,11 @@ static void screenTitle(int menu, unsigned frame) {
     ptext(34, 40, "OFICINA", 5, COL(255, 230, 0));
     ptext(34, 84, "PS2", 5, WHITE);
     rect(34, 128, 284, 132, COL(230, 180, 30));
-    static const char *it[4] = {"COMECAR", "TUTORIAL", "LOJA DE PECAS", "CONTROLE"};
-    for (int i = 0; i < 4; i++) {
-        int y = 150 + i * 46;
-        if (i == menu) { rect(28, y - 6, 290, y + 32, COL(70, 90, 160)); ptext(36, y, ">", 3, COL(255, 230, 0)); }
-        ptext(66, y, it[i], 3, i == menu ? COL(255, 230, 0) : WHITE);
+    static const char *it[6] = {"SERVICOS", "CARROS USADOS", "MINHA GARAGEM", "LOJA DE PECAS", "TUTORIAL", "CONTROLE"};
+    for (int i = 0; i < 6; i++) {
+        int y = 138 + i * 33;
+        if (i == menu) { rect(26, y - 6, 292, y + 22, COL(70, 90, 160)); ptext(34, y, ">", 2, COL(255, 230, 0)); }
+        ptext(60, y, it[i], 2, i == menu ? COL(255, 230, 0) : WHITE);
     }
     ptext(34, 336, VN[t], 2, COL(180, 200, 255));
     ptext(34, 360, "CONSERTE OS VEICULOS DA CIDADE", 1, COL(200, 200, 215));
@@ -935,7 +1117,7 @@ static void screenTuto(int page) {
         {"L1 E R1 TROCAM DE CHAVE.", "PHILIPS: CAPO, PORTAS, PARACHOQUES", "CHAVE DE RODA: RODAS", "CATRACA: MOTOR E BATERIA"},
         {"X AFROUXA UM PARAFUSO.", "TUDO SOLTO? X TIRA A PECA.", "PARA APERTAR: SEGURE QUADRADO", "E GIRE O ANALOGICO DIREITO."},
         {"SELECT ABRE A LOJA DE PECAS.", "COMPRE A PECA DO SEU VEICULO.", "COM A PECA NO ESTOQUE, MIRE NO", "ESPACO VAZIO E APERTE BOLINHA."},
-        {"MIRE NO RADIO E APERTE BOLINHA.", "QUADRADO NO RADIO: OUTRA MUSICA.", "R3 E L3 TAMBEM FUNCIONAM.", "TRIANGULO MELHORA A OFICINA."}};
+        {"MIRE NO RADIO E APERTE BOLINHA.", "R3 E L3 TAMBEM FUNCIONAM.", "START: PAUSA, ENTREGAR O CARRO,", "GARAGEM E CARROS USADOS."}};
     bg();
     panel(30, 20, W - 60, 70);
     char buf[40];
@@ -948,7 +1130,7 @@ static void screenTuto(int page) {
     endframe();
 }
 
-static void screenList(int lsel, int cur, int msgt, int money, int level) {
+static void screenListOld(int lsel, int cur, int msgt, int money, int level) {
     char buf[80];
     bg();
     panel(10, 8, W - 20, 62);
@@ -981,6 +1163,7 @@ static void screenTalk(int job, int talkT, unsigned frame) {
     orbitCam(0.55f + sinf(frame * 0.01f) * 0.15f, (VZ1 - VZ0) * 0.55f + 3.5f, 0.0f, -0.28f);
     gsKit_clear(gs, COL(25, 28, 45));
     room();
+    drawShadow();
     flush(0);
     drawVehicle();
     flush(1);
@@ -1078,6 +1261,144 @@ static void screenTest(unsigned pr, int lx, int ly, int rx, int ry, int xs) {
     endframe();
 }
 
+static void listRow(int x, int y, int w, int sel, int r, int g, int b, const char *t1, const char *t2, const char *rt, u64 c1) {
+    panel(x, y, w, 44);
+    if (sel) rect(x + 4, y + 4, x + w - 4, y + 40, COL(70, 90, 160));
+    rect(x + 8, y + 8, x + 34, y + 36, COL(r, g, b));
+    rect(x + 8, y + 8, x + 34, y + 11, WHITE);
+    ptext(x + 42, y + 8, t1, 2, c1);
+    ptext(x + 42, y + 28, t2, 1, COL(200, 210, 240));
+    if (rt) ptext(x + w - 6 * (int)strlen(rt) - 10, y + 12, rt, 1, COL(255, 230, 0));
+}
+
+static void screenJobs(int lsel, int cur, int money, int level, unsigned frame) {
+    char buf[96], pay[16];
+    scenePreview(frame);
+    panel(8, 8, 320, 62);
+    ptext(20, 16, "SERVICOS", 3, COL(255, 230, 0));
+    sprintf(buf, "$ %d   OFICINA NIVEL %d", money, level);
+    ptext(20, 48, buf, 1, COL(120, 220, 120));
+    for (int i = 0; i < NJ; i++) {
+        sprintf(buf, "%s  DEFEITOS: %d", VN[J[i].type], J[i].nb);
+        sprintf(pay, "$%d", J[i].pay);
+        listRow(8, 74 + i * 46, 320, i == lsel, J[i].r, J[i].g, J[i].b, J[i].name, buf,
+                J[i].done ? "FEITO" : pay, J[i].done ? COL(130, 130, 130) : WHITE);
+    }
+    Job *j = &J[lsel];
+    panel(336, 296, 296, 110);
+    ptext(348, 306, j->who, 2, COL(255, 230, 0));
+    ptext(348, 328, j->name, 1, WHITE);
+    sprintf(buf, "DEFEITOS: %d   PAGA: $%d", j->nb, j->pay);
+    ptext(348, 344, buf, 1, COL(180, 200, 255));
+    ptext(348, 360, "DIFICULDADE", 1, WHITE);
+    int stars = (j->nb + 1) / 2;
+    for (int k = 0; k < 5; k++) rect(432 + k * 14, 358, 442 + k * 14, 368, k < stars ? COL(255, 200, 40) : COL(60, 64, 84));
+    ptext(348, 380, j->done ? "SERVICO JA ENTREGUE" : "X: FALAR COM O CLIENTE", 1, j->done ? COL(150, 150, 160) : COL(90, 230, 110));
+    hintbar(cur >= 0 ? "DP=ESCOLHER|X=FALAR COM O CLIENTE|O=VOLTAR (SEGUE O SERVICO)" : "DP=ESCOLHER|X=FALAR COM O CLIENTE|O=VOLTAR");
+    endframe();
+}
+
+static void screenDealer(int dsel, int money, int dmsg, unsigned frame) {
+    char buf[96], t2[96], pr[16];
+    scenePreview(frame);
+    panel(8, 8, 320, 62);
+    ptext(20, 16, "CARROS USADOS", 3, COL(255, 230, 0));
+    sprintf(buf, "$ %d", money);
+    ptext(20, 46, buf, 2, COL(120, 220, 120));
+    for (int i = 0; i < NOFF; i++) {
+        sprintf(t2, "DEFEITOS: %d   VALE $%d", D[i].defects, D[i].value);
+        sprintf(pr, "$%d", D[i].price);
+        listRow(8, 74 + i * 46, 320, i == dsel, D[i].r, D[i].g, D[i].b, VN[D[i].type], t2, pr, WHITE);
+    }
+    Offer *o = &D[dsel];
+    panel(336, 296, 296, 110);
+    ptext(348, 306, VN[o->type], 2, COL(255, 230, 0));
+    sprintf(buf, "CUSTO: $%d", o->price);
+    ptext(348, 330, buf, 1, WHITE);
+    sprintf(buf, "VALE CONSERTADO: $%d", o->value);
+    ptext(348, 344, buf, 1, COL(180, 200, 255));
+    sprintf(buf, "DIFERENCA: $%d (ANTES DAS PECAS)", o->value - o->price);
+    ptext(348, 358, buf, 1, COL(120, 220, 120));
+    if (dmsg == 1) ptext(348, 380, "GARAGEM CHEIA (3 CARROS)", 1, COL(255, 120, 80));
+    else if (dmsg == 2) ptext(348, 380, "DINHEIRO INSUFICIENTE", 1, COL(255, 120, 80));
+    else if (dmsg == 3) ptext(348, 380, "COMPRADO! VEJA MINHA GARAGEM", 1, COL(90, 230, 110));
+    else ptext(348, 380, "CONSERTE E REVENDA MAIS CARO", 1, COL(200, 200, 215));
+    hintbar("DP=ESCOLHER|X=COMPRAR|O=VOLTAR");
+    endframe();
+}
+
+static void screenGarage(int gsel, int cur, int money, int dmsg, unsigned frame) {
+    char buf[96], t2[96];
+    scenePreview(frame);
+    panel(8, 8, 320, 62);
+    ptext(20, 16, "MINHA GARAGEM", 3, COL(255, 230, 0));
+    sprintf(buf, "$ %d", money);
+    ptext(20, 46, buf, 2, COL(120, 220, 120));
+    for (int i = 0; i < 3; i++) {
+        Owned *g = &G[i];
+        if (g->used) {
+            int is = issuesOf(g->parts, g->np);
+            sprintf(t2, "DEFEITOS: %d   VENDE $%d", is, priceFor(g->value, is));
+            listRow(8, 74 + i * 46, 320, i == gsel, g->r, g->g, g->b, VN[g->type], t2, i == own ? "BANCADA" : NULL, WHITE);
+        } else {
+            listRow(8, 74 + i * 46, 320, i == gsel, 60, 64, 84, "VAGA LIVRE", "COMPRE EM CARROS USADOS", NULL, COL(150, 150, 160));
+        }
+    }
+    panel(336, 296, 296, 110);
+    if (G[gsel].used) {
+        Owned *g = &G[gsel];
+        int is = issuesOf(g->parts, g->np);
+        ptext(348, 306, VN[g->type], 2, COL(255, 230, 0));
+        sprintf(buf, "VALOR BASE: $%d", g->value);
+        ptext(348, 330, buf, 1, WHITE);
+        sprintf(buf, "VENDA AGORA: $%d", priceFor(g->value, is));
+        ptext(348, 344, buf, 1, COL(120, 220, 120));
+        sprintf(buf, "PROBLEMAS: %d (QUEBRADA, FALTANDO OU SOLTA)", is);
+        ptext(348, 358, buf, 1, COL(180, 200, 255));
+        if (cur >= 0) ptext(348, 380, "TRABALHAR ENCERRA O SERVICO ATUAL", 1, COL(255, 160, 90));
+    } else ptext(348, 306, "VAGA LIVRE", 2, COL(150, 150, 160));
+    if (dmsg == 4) ptext(348, 392, "VENDIDO!", 1, COL(90, 230, 110));
+    hintbar("DP=ESCOLHER|X=TRABALHAR|Q=VENDER|O=VOLTAR");
+    endframe();
+}
+
+static void screenPause(int psel, const int *ids, int n, int cur, int pamt, int pmt, int money) {
+    static const char *LB[7] = {"CONTINUAR", "ENTREGAR O SERVICO", "SERVICOS", "MINHA GARAGEM", "CARROS USADOS", "LOJA DE PECAS", "MENU PRINCIPAL"};
+    char buf[64];
+    bg();
+    panel(120, 16, 400, 392);
+    ptext(150, 30, "PAUSA", 4, COL(255, 230, 0));
+    sprintf(buf, "$ %d", money);
+    ptext(150, 70, buf, 2, COL(120, 220, 120));
+    if (cur >= 0) ptext(150, 92, J[cur].name, 1, WHITE);
+    if (pmt > 0) { sprintf(buf, "ENTREGUE!  +$%d", pamt); ptext(150, 106, buf, 2, WHITE); }
+    for (int i = 0; i < n; i++) {
+        int y = 140 + i * 36;
+        if (i == psel) rect(134, y - 6, 506, y + 22, COL(70, 90, 160));
+        ptext(150, y, LB[ids[i]], 2, i == psel ? COL(255, 230, 0) : WHITE);
+    }
+    hintbar("DP=ESCOLHER|X=CONFIRMAR|ST=VOLTAR");
+    endframe();
+}
+
+static void screenDeliver(int c, int n0, int okc, int bd, int pay) {
+    char buf[96];
+    bg();
+    panel(60, 30, 520, 360);
+    ptext(90, 44, "ENTREGAR O CARRO", 3, COL(255, 230, 0));
+    ptext(90, 80, J[c].name, 2, WHITE);
+    sprintf(buf, "DEFEITOS CONSERTADOS: %d DE %d", okc, n0);
+    ptext(90, 124, buf, 2, COL(180, 220, 180));
+    sprintf(buf, "PECA FALTANDO OU SOLTA: %d", bd);
+    ptext(90, 154, buf, 2, bd ? COL(255, 160, 90) : COL(180, 220, 180));
+    sprintf(buf, "O CLIENTE PAGA: $%d", pay);
+    ptext(90, 210, buf, 3, COL(255, 230, 0));
+    ptext(90, 270, "SE ENTREGAR AGORA, O CLIENTE SO PAGA", 1, COL(200, 200, 215));
+    ptext(90, 284, "PELO QUE FOI CONSERTADO.", 1, COL(200, 200, 215));
+    hintbar("X=ENTREGAR|O=VOLTAR");
+    endframe();
+}
+
 // ================= Main =================
 static float ax(int v) {
     float f = (v - 128) / 128.0f;
@@ -1136,10 +1457,12 @@ int main(void) {
     int shtab = 0, shsel = 0, shopback = S_TITLE, tpage = 0, talkJob = 0, talkT = 0;
     int money = 1000, level = 0, act = 0, haveAng = 0, tool = 0, warn = 0, warnk = 0, tq = 0;
     float lastAng = 0, prog = 0, stickx = 0, sticky = 0;
+    int psel = 0, dsel = 0, gsel = 0, dmsg = 0, dmt = 0, pamt = 0, pmt = 0, lback = S_TITLE;
     unsigned prev = 0, frame = 0;
     srand(1234);
     buildVehicle(V_CAR);
     resetParts();
+    dealerRefresh();
 
     for (;;) {
         frame++;
@@ -1168,13 +1491,15 @@ int main(void) {
         if (hit & PAD_L3) radio_next();
 
         if (state == S_TITLE) {
-            if (mh & PAD_UP)   { menu = (menu + 3) % 4; sfx(SFX_BLIP); }
-            if (mh & PAD_DOWN) { menu = (menu + 1) % 4; sfx(SFX_BLIP); }
+            if (mh & PAD_UP)   { menu = (menu + 5) % 6; sfx(SFX_BLIP); }
+            if (mh & PAD_DOWN) { menu = (menu + 1) % 6; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) {
                 sfx(SFX_CLICK);
-                if (menu == 0) state = S_LIST;
-                else if (menu == 1) { tpage = 0; state = S_TUTO; }
-                else if (menu == 2) { shopback = S_TITLE; shtab = 0; shsel = 0; shopBuild(shtab); state = S_SHOP; }
+                if (menu == 0)      { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; state = S_LIST; }
+                else if (menu == 1) { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; dsel = 0; state = S_DEALER; }
+                else if (menu == 2) { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; gsel = 0; state = S_GARAGE; }
+                else if (menu == 3) { shopback = S_TITLE; shtab = 0; shsel = 0; shopBuild(shtab); state = S_SHOP; }
+                else if (menu == 4) { tpage = 0; state = S_TUTO; }
                 else state = S_TEST;
             }
             screenTitle(menu, frame);
@@ -1208,18 +1533,115 @@ int main(void) {
             continue;
         }
         if (state == S_LIST) {
-            if (hit & PAD_SELECT) { shopback = S_LIST; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
+            if (lastPrev != lsel) { showVehicle(J[lsel].type, J[lsel].r, J[lsel].g, J[lsel].b); lastPrev = lsel; }
             if (mh & PAD_UP)   { lsel = (lsel + NJ - 1) % NJ; sfx(SFX_BLIP); }
             if (mh & PAD_DOWN) { lsel = (lsel + 1) % NJ; sfx(SFX_BLIP); }
             if ((hit & PAD_CROSS) && !J[lsel].done) {
-                talkJob = lsel; talkT = 0; cur = -1;
-                showVehicle(J[lsel].type, J[lsel].r, J[lsel].g, J[lsel].b);
+                talkJob = lsel; talkT = 0;
                 state = S_TALK;
                 sfx(SFX_CLICK);
             }
-            if (hit & PAD_CIRCLE) state = (cur >= 0) ? S_GAME : S_TITLE;
-            if (msgt > 0) msgt--;
-            screenList(lsel, cur, msgt, money, level);
+            if (hit & PAD_CIRCLE) { popVeh(); state = lback; }
+            screenJobs(lsel, cur, money, level, frame);
+            continue;
+        }
+        if (state == S_DEALER) {
+            if (lastPrev != 100 + dsel) { previewOffer(&D[dsel]); lastPrev = 100 + dsel; }
+            if (dmt > 0) dmt--; else dmsg = 0;
+            if (mh & PAD_UP)   { dsel = (dsel + NOFF - 1) % NOFF; sfx(SFX_BLIP); dmsg = 0; }
+            if (mh & PAD_DOWN) { dsel = (dsel + 1) % NOFF; sfx(SFX_BLIP); dmsg = 0; }
+            if (hit & PAD_CROSS) {
+                Offer *o = &D[dsel];
+                int gi = -1;
+                for (int k = 0; k < 3; k++) if (!G[k].used) { gi = k; break; }
+                if (gi < 0) { dmsg = 1; dmt = 150; sfx(SFX_ERR); }
+                else if (money < o->price) { dmsg = 2; dmt = 150; sfx(SFX_ERR); }
+                else {
+                    Owned *g = &G[gi];
+                    money -= o->price;
+                    g->used = 1; g->type = o->type; g->r = o->r; g->g = o->g; g->b = o->b; g->value = o->value;
+                    buildInto(g->parts, &g->np, o->type, 0);
+                    for (int k = 0; k < g->np; k++) if (o->brk[k]) g->parts[k].st = 1;
+                    genOffer(o);
+                    lastPrev = -1;
+                    dmsg = 3; dmt = 150;
+                    sfx(SFX_BUY);
+                }
+            }
+            if (hit & PAD_CIRCLE) { popVeh(); if (lback == S_TITLE) titleType = -1; state = lback; }
+            screenDealer(dsel, money, dmsg, frame);
+            continue;
+        }
+        if (state == S_GARAGE) {
+            if (lastPrev != 200 + gsel) { if (G[gsel].used) previewOwned(&G[gsel]); else clearVehicle(); lastPrev = 200 + gsel; }
+            if (dmt > 0) dmt--; else dmsg = 0;
+            if (mh & PAD_UP)   { gsel = (gsel + 2) % 3; sfx(SFX_BLIP); dmsg = 0; }
+            if (mh & PAD_DOWN) { gsel = (gsel + 1) % 3; sfx(SFX_BLIP); dmsg = 0; }
+            if ((hit & PAD_CROSS) && G[gsel].used) { // trabalhar neste carro na bancada
+                pushed = 0;
+                loadOwned(gsel);
+                cur = -1;
+                camx = 0; camz = -2; yaw = 0; pitch = 0; setcam();
+                haveAng = 0; prog = 0;
+                state = S_GAME;
+                sfx(SFX_BELL);
+                continue;
+            }
+            if ((hit & PAD_SQUARE) && G[gsel].used) { // vender
+                Owned *g = &G[gsel];
+                money += priceFor(g->value, issuesOf(g->parts, g->np));
+                g->used = 0;
+                if (own == gsel) { own = -1; SVN = 0; }
+                lastPrev = -1;
+                dmsg = 4; dmt = 150;
+                sfx(SFX_BUY);
+            }
+            if (hit & PAD_CIRCLE) { popVeh(); if (lback == S_TITLE) titleType = -1; state = lback; }
+            screenGarage(gsel, cur, money, dmsg, frame);
+            continue;
+        }
+        if (state == S_PAUSE) {
+            int ids[7], pn = 0;
+            ids[pn++] = 0;
+            if (cur >= 0) ids[pn++] = 1;
+            ids[pn++] = 2; ids[pn++] = 3; ids[pn++] = 4; ids[pn++] = 5; ids[pn++] = 6;
+            if (psel >= pn) psel = pn - 1;
+            if (mh & PAD_UP)   { psel = (psel + pn - 1) % pn; sfx(SFX_BLIP); }
+            if (mh & PAD_DOWN) { psel = (psel + 1) % pn; sfx(SFX_BLIP); }
+            if (pmt > 0) pmt--;
+            if (hit & PAD_START) state = S_GAME;
+            if (hit & PAD_CROSS) {
+                sfx(SFX_CLICK);
+                switch (ids[psel]) {
+                case 0: state = S_GAME; break;
+                case 1: state = S_DELIVER; break;
+                case 2: saveOwned(); pushVeh(); lastPrev = -1; lback = S_PAUSE; state = S_LIST; break;
+                case 3: saveOwned(); pushVeh(); lastPrev = -1; lback = S_PAUSE; gsel = 0; state = S_GARAGE; break;
+                case 4: saveOwned(); pushVeh(); lastPrev = -1; lback = S_PAUSE; dsel = 0; state = S_DEALER; break;
+                case 5: shopback = S_PAUSE; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; break;
+                default: saveOwned(); own = -1; cur = -1; titleType = -1; state = S_TITLE; break;
+                }
+            }
+            screenPause(psel, ids, pn, cur, pamt, pmt, money);
+            continue;
+        }
+        if (state == S_DELIVER) {
+            int n0, okc, bd, pay;
+            deliverCalc(cur, &n0, &okc, &bd, &pay);
+            if (okc == n0 && bd == 0) pay += 200 * level;
+            if (hit & PAD_CROSS) {
+                money += pay;
+                markDone(cur);
+                pamt = pay; pmt = 240;
+                clearVehicle();
+                cur = -1;
+                dealerRefresh();
+                sfx(pay > 0 ? SFX_BUY : SFX_ERR);
+                state = S_PAUSE; psel = 0;
+                continue;
+            }
+            if (hit & PAD_CIRCLE) state = S_PAUSE;
+            screenDeliver(cur, n0, okc, bd, pay);
             continue;
         }
         if (state == S_TALK) {
@@ -1229,6 +1651,8 @@ int main(void) {
                 if (talkT / 2 < total) talkT = total * 2;
                 else {
                     startjob(talkJob);
+                    pushed = 0;
+                    own = -1;
                     cur = talkJob;
                     camx = 0; camz = -2; yaw = 0; pitch = 0; setcam();
                     haveAng = 0; prog = 0; tool = 0;
@@ -1243,7 +1667,7 @@ int main(void) {
         }
 
         // ================= JOGO =================
-        if (hit & PAD_START) { state = S_LIST; continue; }
+        if (hit & PAD_START) { state = S_PAUSE; psel = 0; continue; }
         if (hit & PAD_SELECT) { shopback = S_GAME; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
         if (hit & PAD_R1) { tool = (tool + 1) % 3; sfx(SFX_CLICK); }
         if (hit & PAD_L1) { tool = (tool + 2) % 3; sfx(SFX_CLICK); }
@@ -1347,14 +1771,16 @@ int main(void) {
         int left = 0;
         for (int i = 0; i < NP; i++) if (P[i].st != 0 || P[i].tight != P[i].nb || P[i].open) left++;
         if (left == 0 && cur >= 0) {
-            money += J[cur].pay + 200 * level;
-            J[cur].done = 1;
-            int all = 1;
-            for (int i = 0; i < NJ; i++) if (!J[i].done) all = 0;
-            if (all) for (int i = 0; i < NJ; i++) J[i].done = 0;
+            int n0, okc, bd, pay;
+            deliverCalc(cur, &n0, &okc, &bd, &pay);
+            pay += 200 * level;
+            money += pay;
+            markDone(cur);
+            pamt = pay; pmt = 240;
+            clearVehicle();
             cur = -1;
-            msgt = 240;
-            state = S_LIST;
+            dealerRefresh();
+            state = S_PAUSE; psel = 0;
             sfx(SFX_BELL);
             continue;
         }
@@ -1362,6 +1788,7 @@ int main(void) {
         // ---- Desenho 3D ----
         gsKit_clear(gs, COL(30, 30, 45));
         room();
+        drawShadow();
         flush(0);
         roomLines();
         drawVehicle();
@@ -1387,9 +1814,10 @@ int main(void) {
         panel(8, 6, 236, 64);
         sprintf(buf, "$ %d", money);
         ptext(20, 14, buf, 3, COL(255, 230, 0));
-        sprintf(buf, "%s  FALTAM %d", cur >= 0 ? J[cur].name : "-", left);
+        sprintf(buf, "%s  FALTAM %d", cur >= 0 ? J[cur].name : (own >= 0 ? "SEU CARRO" : "SEM SERVICO"), left);
         ptext(20, 42, buf, 1, WHITE);
-        sprintf(buf, "OFICINA NIVEL %d", level);
+        if (own >= 0) sprintf(buf, "VALOR DO CARRO: $%d", priceFor(G[own].value, issuesOf(P, NP)));
+        else sprintf(buf, "OFICINA NIVEL %d", level);
         ptext(20, 54, buf, 1, COL(120, 200, 255));
         panel(W - 244, 6, 236, 64);
         sprintf(buf, "CHAVE: %s", TN[tool]);
@@ -1444,7 +1872,7 @@ int main(void) {
                 if (openable(p->kind)) ptext(250, 362, p->open ? "ABERTO" : "FECHADO", 1, COL(180, 200, 255));
             }
         }
-        hintbar("X=AFROUXAR|Q=APERTAR|O=ABRIR/INSTALAR|L1=CHAVE|R1=CHAVE|SE=LOJA");
+        hintbar("X=AFROUXAR|Q=APERTAR|O=ABRIR/INSTALAR|L1=CHAVE|R1=CHAVE|ST=PAUSA");
         endframe();
     }
     return 0;
