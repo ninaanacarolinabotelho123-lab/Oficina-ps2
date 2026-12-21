@@ -1,5 +1,6 @@
-// Oficina PS2 v3 - analogicos, menu, lista de carros, parafusos e texturas procedurais
-// (PS2SDK + gsKit, 3D em software com faces preenchidas)
+// Oficina PS2 v4 (PS2SDK + gsKit, 3D em software)
+// Veiculos variados, dialogo com clientes, chaves especificas, abrir capo/portas,
+// radio, tutorial, loja por veiculo e interface com dicas de botoes.
 #include <kernel.h>
 #include <sifrpc.h>
 #include <loadfile.h>
@@ -12,6 +13,18 @@
 #include <string.h>
 #include <ctype.h>
 
+// ---- modulos externos ----
+int x360_init(void);
+int x360_read(unsigned *pad, int *lx, int *ly, int *rx, int *ry);
+void audio_init(void);
+void audio_update(void);
+void sfx(int id);
+void radio_toggle(void);
+void radio_next(void);
+int radio_state(void);
+int radio_song(void);
+enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP };
+
 #define W 640
 #define H 448
 #define FOC 320.0f
@@ -19,56 +32,65 @@
 #define EYE 1.6f
 #define GA 2.25f
 #define GB 1.95f
-#define MAXF 1800
+#define MAXF 2200
 #define COL(r, g, b) GS_SETREG_RGBAQ((r), (g), (b), 0x80, 0x00)
 #define MORT COL(200, 185, 165)
-#define HITCAR(x, z) ((x) > -1.3f && (x) < 1.3f && (z) > 3.6f && (z) < 8.4f)
+#define WHITE COL(255, 255, 255)
+#define PI2 6.28318f
 
-// manete de Xbox 360 com fio (driver proprio, ver x360.c e x360pad.c)
-int x360_init(void);
-int x360_read(unsigned *pad, int *lx, int *ly, int *rx, int *ry);
+enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP };
+enum { V_CAR, V_FUSCA, V_PICKUP, V_BUS, V_TRUCK, V_MOTO, NV };
+enum { K_WHEEL, K_HOOD, K_DOOR, K_TRUNK, K_BUMPER, K_ENGINE, K_BATT, NK };
 
-enum { S_TITLE, S_HELP, S_LIST, S_GAME, S_SHOP };
+static const char *VN[NV] = {"CARRO", "FUSCA", "CAMINHONETE", "ONIBUS", "CAMINHAO", "MOTO"};
+static const int KBASE[NK] = {120, 200, 150, 160, 100, 500, 80};
+static const int KBOLTS[NK] = {4, 2, 2, 2, 2, 4, 2};
+static const int KTOOL[NK] = {1, 0, 0, 0, 0, 2, 2};
+static const char *TN[3] = {"PHILIPS", "CHAVE DE RODA", "CATRACA"};
+static const float VMUL[NV] = {1.0f, 0.8f, 1.3f, 2.0f, 2.2f, 0.6f};
+static const int VCOL[NV][3] = {{60, 170, 90}, {110, 160, 220}, {230, 230, 235}, {240, 190, 40}, {60, 90, 200}, {200, 50, 45}};
 
 static GSGLOBAL *gs;
 static char padBuf[256] __attribute__((aligned(64)));
 static float camx = 0, camz = -2, yaw = 0, pitch = 0;
 static float gfx = 0, gfz = 1, gsp = 0, gcp = 1;
 static int prims = 0;
-static int CR = 60, CG = 90, CB = 200; // cor da lataria do carro atual
+static int CR = 60, CG = 90, CB = 200;
 
-// ---------- Envio de primitivas ----------
+// ================= Primitivas =================
 static void tick(void) {
     if (++prims >= 250) { gsKit_queue_exec(gs); prims = 0; }
 }
 static void rect(int x1, int y1, int x2, int y2, u64 c) { gsKit_prim_sprite(gs, x1, y1, x2, y2, 1, c); tick(); }
+static void tri2(int x1, int y1, int x2, int y2, int x3, int y3, u64 c) { gsKit_prim_triangle(gs, x1, y1, x2, y2, x3, y3, 1, c); tick(); }
 
-// ---------- Fonte de pixels 5x7 (texto na tela) ----------
-static const char FCH[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-./>+!$ ";
-static const unsigned char FONT[45][7] = {
-    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // A B
-    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}, // C D
-    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // E F
-    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // G H
-    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, {0x07,0x02,0x02,0x02,0x02,0x12,0x0C}, // I J
-    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // K L
-    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, {0x11,0x11,0x19,0x15,0x13,0x11,0x11}, // M N
-    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // O P
-    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // Q R
-    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // S T
-    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // U V
-    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // W X
-    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // Y Z
-    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // 0 1
-    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // 2 3
-    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // 4 5
-    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // 6 7
-    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // 8 9
-    {0x00,0x04,0x00,0x00,0x04,0x00,0x00}, {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}, // : -
-    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, {0x01,0x01,0x02,0x04,0x08,0x10,0x10}, // . /
-    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}, // > +
-    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04}, // ! $
-    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}                                         // espaco
+// ================= Fonte 5x7 =================
+static const char FCH[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-./>+!$?, ";
+static const unsigned char FONT[48][7] = {
+    {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
+    {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, {0x1E,0x11,0x11,0x11,0x11,0x11,0x1E},
+    {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},
+    {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, {0x11,0x11,0x11,0x1F,0x11,0x11,0x11},
+    {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, {0x07,0x02,0x02,0x02,0x02,0x12,0x0C},
+    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, {0x10,0x10,0x10,0x10,0x10,0x10,0x1F},
+    {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, {0x11,0x11,0x19,0x15,0x13,0x11,0x11},
+    {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10},
+    {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11},
+    {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, {0x1F,0x04,0x04,0x04,0x04,0x04,0x04},
+    {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x11,0x11,0x11,0x11,0x11,0x0A,0x04},
+    {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},
+    {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F},
+    {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E},
+    {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E},
+    {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E},
+    {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, {0x1F,0x01,0x02,0x04,0x08,0x08,0x08},
+    {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
+    {0x00,0x04,0x00,0x00,0x04,0x00,0x00}, {0x00,0x00,0x00,0x1F,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}, {0x01,0x01,0x02,0x04,0x08,0x10,0x10},
+    {0x08,0x04,0x02,0x01,0x02,0x04,0x08}, {0x00,0x04,0x04,0x1F,0x04,0x04,0x00},
+    {0x04,0x04,0x04,0x04,0x04,0x00,0x04}, {0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04},
+    {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}, {0x00,0x00,0x00,0x00,0x0C,0x04,0x08},
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
 static void text(int x, int y, const char *s, int sc, u64 c) {
@@ -90,13 +112,15 @@ static void text(int x, int y, const char *s, int sc, u64 c) {
         }
     }
 }
-static void ptext(int x, int y, const char *s, int sc, u64 c) { // texto com sombra
+static void ptext(int x, int y, const char *s, int sc, u64 c) {
     text(x + sc, y + sc, s, sc, COL(0, 0, 0));
     text(x, y, s, sc, c);
 }
 static void ctext(int y, const char *s, int sc, u64 c) { ptext((W - (int)strlen(s) * 6 * sc) / 2, y, s, sc, c); }
 
-// ---------- Camera (yaw + pitch) ----------
+// ================= Camera =================
+static void setcam(void) { gfx = sinf(yaw); gfz = cosf(yaw); gsp = sinf(pitch); gcp = cosf(pitch); }
+
 static void tr(float x, float y, float z, float *s, float *u, float *d) {
     float dx = x - camx, dz = z - camz, dy = y - EYE;
     float d0 = dx * gfx + dz * gfz;
@@ -105,7 +129,7 @@ static void tr(float x, float y, float z, float *s, float *u, float *d) {
     *d = d0 * gcp + dy * gsp;
 }
 
-// ---------- Faces preenchidas (algoritmo do pintor) ----------
+// ================= Faces preenchidas =================
 typedef struct { float x[10], y[10]; int n; float d; u64 c; } Face;
 static Face F[MAXF];
 static Face *ord[MAXF];
@@ -143,14 +167,12 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
         ns = s0; nu = u0 * gcp - d0 * gsp; nd = d0 * gcp + u0 * gsp;
     }
     if (cull && (ns * in[0][0] + nu * in[0][1] + nd * in[0][2] >= 0)) return;
-
     float l = 0.85f;
     if (nn[0] != 0 || nn[1] != 0 || nn[2] != 0) {
         l = 0.65f + 0.35f * (nn[0] * 0.35f + nn[1] * 0.80f - nn[2] * 0.50f);
         if (l < 0.35f) l = 0.35f;
         if (l > 1.0f) l = 1.0f;
     }
-
     float t1[12][3], t2[12][3];
     int m = clipp(in, 4, t1, 0, 0, 1, -NEAR); if (m < 3) return;
     m = clipp(t1, m, t2,  1, 0, GA, 0); if (m < 3) return;
@@ -158,7 +180,6 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
     m = clipp(t1, m, t2, 0,  1, GB, 0); if (m < 3) return;
     m = clipp(t2, m, t1, 0, -1, GB, 0); if (m < 3) return;
     if (m > 10) m = 10;
-
     Face *f = &F[nf++];
     float dsum = 0;
     for (int i = 0; i < m; i++) {
@@ -176,7 +197,7 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
 
 static int cmp(const void *a, const void *b) {
     float da = (*(Face *const *)a)->d, db = (*(Face *const *)b)->d;
-    return (da < db) - (da > db); // mais longe primeiro
+    return (da < db) - (da > db);
 }
 
 static void flush(int sort) {
@@ -218,7 +239,6 @@ static void quad(float a0, float a1, float a2, float b0, float b1, float b2,
     poly(v, r, g, b, nn, 0, 0);
 }
 
-// ---------- Linhas ----------
 static void line3(float ax, float ay, float az, float bx, float by, float bz, u64 c) {
     float p[2][3];
     tr(ax, ay, az, &p[0][0], &p[0][1], &p[0][2]);
@@ -248,35 +268,35 @@ static void wirebox(float cx, float cy, float cz, float hx, float hy, float hz, 
         line3(v[e[i][0]][0], v[e[i][0]][1], v[e[i][0]][2], v[e[i][1]][0], v[e[i][1]][1], v[e[i][1]][2], c);
 }
 
-// ---------- Oficina: piso xadrez, paredes de tijolo, portao ----------
+// ================= Oficina (sala) =================
 static void wall(float x0, float z0, float x1, float z1) {
-    for (int k = 0; k < 10; k++) { // fileiras alternando o tom do tijolo
+    for (int k = 0; k < 10; k++) {
         float y0 = k * 0.4f, y1 = y0 + 0.4f;
         int sh = (k & 1) ? -12 : 0;
         quad(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0, 150 + sh, 70 + sh / 2, 50 + sh / 2);
     }
-    quad(x0, 0, z0, x1, 0, z1, x1, 0.25f, z1, x0, 0.25f, z0, 50, 50, 56); // rodape
+    quad(x0, 0, z0, x1, 0, z1, x1, 0.25f, z1, x0, 0.25f, z0, 50, 50, 56);
 }
 
 static void room(void) {
-    for (int i = 0; i < 8; i++)            // piso de concreto em placas xadrez
+    for (int i = 0; i < 8; i++)
         for (int j = 0; j < 8; j++) {
             float x0 = -8 + i * 2, z0 = -4 + j * 2;
             int v = ((i + j) & 1) ? 100 : 114;
             quad(x0, 0, z0, x0 + 2, 0, z0, x0 + 2, 0, z0 + 2, x0, 0, z0 + 2, v, v, v + 6);
         }
-    quad(-1.5f, 0.01f, 3.6f, 1.5f, 0.01f, 3.6f, 1.5f, 0.01f, 8.4f, -1.5f, 0.01f, 8.4f, 62, 62, 70); // vaga do carro
-    quad(-8, 4, -4, 8, 4, -4, 8, 4, 12, -8, 4, 12, 70, 70, 80); // teto
+    quad(-2.0f, 0.01f, 1.4f, 2.0f, 0.01f, 1.4f, 2.0f, 0.01f, 10.6f, -2.0f, 0.01f, 10.6f, 62, 62, 70);
+    quad(-8, 4, -4, 8, 4, -4, 8, 4, 12, -8, 4, 12, 70, 70, 80);
     wall(-8, 12, 8, 12);
     wall(-8, -4, -8, 12);
     wall(8, -4, 8, 12);
     wall(-8, -4, 8, -4);
-    for (int k = 0; k < 4; k++) { // portao em faixas
+    for (int k = 0; k < 4; k++) {
         float y0 = k * 0.8f, y1 = y0 + 0.8f;
         int v = (k & 1) ? 176 : 192;
         quad(-2.5f, y0, 11.97f, 2.5f, y0, 11.97f, 2.5f, y1, 11.97f, -2.5f, y1, 11.97f, v, v, v + 10);
     }
-    for (int i = 0; i < 4; i++) { // janelinhas do portao
+    for (int i = 0; i < 4; i++) {
         float x0 = -2.1f + i * 1.1f;
         quad(x0, 2.45f, 11.96f, x0 + 0.9f, 2.45f, 11.96f, x0 + 0.9f, 2.95f, 11.96f, x0, 2.95f, 11.96f, 40, 60, 90);
     }
@@ -304,163 +324,26 @@ static void roomLines(void) {
     bricks(-8, -3.99f, 8, -3.99f, 0);
     bricks(-7.99f, -4, -7.99f, 12, 0);
     bricks(7.99f, -4, 7.99f, 12, 0);
-    u64 y = COL(230, 190, 30); // faixa amarela da vaga
-    line3(-1.5f, 0.02f, 3.6f, 1.5f, 0.02f, 3.6f, y);
-    line3(-1.5f, 0.02f, 8.4f, 1.5f, 0.02f, 8.4f, y);
-    line3(-1.5f, 0.02f, 3.6f, -1.5f, 0.02f, 8.4f, y);
-    line3( 1.5f, 0.02f, 3.6f,  1.5f, 0.02f, 8.4f, y);
-    for (int k = 1; k <= 3; k++)
-        line3(-2.5f, k * 0.8f, 11.96f, 2.5f, k * 0.8f, 11.96f, COL(120, 120, 130));
+    u64 y = COL(230, 190, 30);
+    line3(-2.0f, 0.02f, 1.4f, 2.0f, 0.02f, 1.4f, y);
+    line3(-2.0f, 0.02f, 10.6f, 2.0f, 0.02f, 10.6f, y);
+    line3(-2.0f, 0.02f, 1.4f, -2.0f, 0.02f, 10.6f, y);
+    line3( 2.0f, 0.02f, 1.4f,  2.0f, 0.02f, 10.6f, y);
+    for (int k = 1; k <= 3; k++) line3(-2.5f, k * 0.8f, 11.96f, 2.5f, k * 0.8f, 11.96f, COL(120, 120, 130));
     line3(-2.5f, 0, 11.96f, -2.5f, 3.2f, 11.96f, COL(60, 60, 70));
     line3( 2.5f, 0, 11.96f,  2.5f, 3.2f, 11.96f, COL(60, 60, 70));
     line3(-2.5f, 3.2f, 11.96f, 2.5f, 3.2f, 11.96f, COL(60, 60, 70));
 }
 
-// ---------- Carro, pecas e parafusos ----------
-// st: 0 = instalada boa, 1 = instalada quebrada, 2 = removida
-typedef struct { float x, y, z, sx, sy, sz; int price; int st; int old; int nb; int tight; } Part;
-static Part P[] = {
-    {-1.05f, 0.35f, 4.6f, 0.10f, 0.35f, 0.35f, 120, 0, 0, 4, 4}, // 0 roda tras esq
-    { 1.05f, 0.35f, 4.6f, 0.10f, 0.35f, 0.35f, 120, 0, 0, 4, 4}, // 1 roda tras dir
-    {-1.05f, 0.35f, 7.4f, 0.10f, 0.35f, 0.35f, 120, 0, 0, 4, 4}, // 2 roda frente esq
-    { 1.05f, 0.35f, 7.4f, 0.10f, 0.35f, 0.35f, 120, 0, 0, 4, 4}, // 3 roda frente dir
-    { 0.00f, 1.00f, 7.0f, 0.80f, 0.06f, 0.60f, 200, 0, 0, 2, 2}, // 4 capo
-    {-0.95f, 0.85f, 5.7f, 0.05f, 0.30f, 0.50f, 150, 0, 0, 2, 2}, // 5 porta esq
-    { 0.95f, 0.85f, 5.7f, 0.05f, 0.30f, 0.50f, 150, 0, 0, 2, 2}, // 6 porta dir
-    { 0.00f, 0.60f, 8.1f, 0.80f, 0.15f, 0.08f, 100, 0, 0, 2, 2}, // 7 parachoque frente
-    { 0.00f, 0.60f, 3.9f, 0.80f, 0.15f, 0.08f, 100, 0, 0, 2, 2}, // 8 parachoque tras
-    { 0.00f, 0.80f, 7.0f, 0.40f, 0.20f, 0.40f, 500, 0, 0, 4, 4}, // 9 motor
-    { 0.50f, 0.80f, 7.5f, 0.15f, 0.12f, 0.15f,  80, 0, 0, 2, 2}, // 10 bateria
-};
-#define NP ((int)(sizeof(P) / sizeof(P[0])))
-static const char *PN[11] = {"RODA TRAS ESQ", "RODA TRAS DIR", "RODA FRENTE ESQ", "RODA FRENTE DIR", "CAPO",
-                             "PORTA ESQ", "PORTA DIR", "PARACHOQUE FRENTE", "PARACHOQUE TRAS", "MOTOR", "BATERIA"};
-static int inv[11]; // pecas compradas na loja
-static int pprice(int i, int level) { return P[i].price * (10 - level) / 10; }
-
-// lista de carros para consertar
-typedef struct { const char *name; int r, g, b; int nb; int pay; int done; } Job;
-static Job J[5] = {
-    {"HATCH VERDE",       60, 170,  90, 2,  400, 0},
-    {"SEDAN PRATA",      170, 170, 185, 3,  600, 0},
-    {"PICAPE VERMELHA",  200,  50,  45, 4,  800, 0},
-    {"CUPE AMARELO",     230, 190,  40, 5, 1000, 0},
-    {"CAMINHONETE AZUL",  60,  90, 200, 6, 1300, 0},
-};
-
-static void startjob(int i) {
-    CR = J[i].r; CG = J[i].g; CB = J[i].b;
-    for (int k = 0; k < NP; k++) { P[k].st = 0; P[k].old = 0; P[k].tight = P[k].nb; }
-    int c = 0;
-    while (c < J[i].nb) { int k = rand() % NP; if (P[k].st == 0) { P[k].st = 1; c++; } }
-}
-
-#define BP(cx, cy, cz, hx, hy, hz, r, g, b) \
-    boxf(cx, cy, cz, hx, hy, hz, bad ? 170 : (r), bad ? 50 : (g), bad ? 40 : (b), 0)
-
-static void drawBolts(int i) {
-    Part *p = &P[i];
-    float sgn = (p->x > 0) ? 1.0f : -1.0f;
-    for (int k = 0; k < p->nb; k++) {
-        int loose = (k >= p->tight);
-        float o = loose ? 0.045f : 0.0f; // parafuso solto sai para fora
-        float x = p->x, y = p->y, z = p->z;
-        if (i < 4)       { x = p->x + sgn * (0.13f + o); y = p->y + ((k & 1) ? 0.1f : -0.1f); z = p->z + ((k & 2) ? 0.1f : -0.1f); }
-        else if (i == 4) { x = k ? 0.6f : -0.6f; y = p->y + 0.07f + o; z = p->z - 0.5f; }
-        else if (i < 7)  { x = p->x + sgn * (0.06f + o); y = p->y + (k ? 0.2f : -0.2f); z = p->z - 0.45f; }
-        else if (i == 7) { x = k ? 0.6f : -0.6f; z = p->z + 0.09f + o; }
-        else if (i == 8) { x = k ? 0.6f : -0.6f; z = p->z - 0.09f - o; }
-        else if (i == 9) { x = p->x + ((k & 1) ? 0.33f : -0.33f); y = p->y + 0.2f + o; z = p->z + ((k & 2) ? 0.33f : -0.33f); }
-        else             { x = p->x + (k ? 0.12f : -0.12f); y = p->y + 0.14f + o; }
-        if (loose) boxf(x, y, z, 0.025f, 0.025f, 0.025f, 240, 170, 30, 0);
-        else       boxf(x, y, z, 0.025f, 0.025f, 0.025f, 190, 190, 200, 0);
-    }
-}
-
-static void drawPart(int i) {
-    Part *p = &P[i];
-    if (p->st == 2) return;
-    if ((i == 9 || i == 10) && P[4].st != 2) return; // escondidos pelo capo
-    int bad = (p->st == 1);
-    float sgn = (p->x > 0) ? 1.0f : -1.0f;
-    switch (i) {
-    case 0: case 1: case 2: case 3:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, 35, 35, 38);                  // pneu
-        BX(p->x + sgn * 0.02f, p->y, p->z + 0.36f, 0.1f, 0.3f, 0.01f, 25, 25, 28); // faixa de rodagem
-        BX(p->x + sgn * 0.02f, p->y, p->z - 0.36f, 0.1f, 0.3f, 0.01f, 25, 25, 28);
-        BP(p->x + sgn * 0.09f, p->y, p->z, 0.04f, 0.18f, 0.18f, 190, 190, 200);  // calota
-        BX(p->x + sgn * 0.12f, p->y, p->z, 0.02f, 0.04f, 0.04f, 90, 90, 95);
-        break;
-    case 4:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, CR, CG, CB);                  // capo
-        BP(p->x - 0.3f, p->y + 0.07f, p->z, 0.12f, 0.02f, 0.3f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3); // entradas de ar
-        BP(p->x + 0.3f, p->y + 0.07f, p->z, 0.12f, 0.02f, 0.3f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
-        break;
-    case 5: case 6:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, CR, CG, CB);                  // porta
-        BX(p->x + sgn * 0.07f, p->y + 0.18f, p->z + 0.25f, 0.03f, 0.03f, 0.1f, 200, 200, 210); // macaneta
-        BX(p->x + sgn * 0.06f, p->y + 0.24f, p->z - 0.1f, 0.02f, 0.03f, 0.1f, 40, 40, 50);     // retrovisor
-        break;
-    case 7:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, 110, 110, 120);               // parachoque frente
-        BX(0, p->y, p->z + 0.09f, 0.35f, 0.05f, 0.01f, 30, 30, 35);             // grade
-        break;
-    case 8:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, 110, 110, 120);               // parachoque tras
-        BX(0, p->y, p->z - 0.09f, 0.2f, 0.08f, 0.01f, 240, 240, 240);           // placa
-        break;
-    case 9:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, 120, 120, 130);               // bloco
-        for (int k = 0; k < 4; k++)                                             // cilindros
-            BP(p->x, p->y + 0.22f, p->z - 0.27f + k * 0.18f, 0.12f, 0.06f, 0.06f, 80, 80, 85);
-        BP(p->x + 0.25f, p->y + 0.05f, p->z, 0.05f, 0.1f, 0.3f, 200, 60, 40);   // coletor
-        break;
-    case 10:
-        BP(p->x, p->y, p->z, p->sx, p->sy, p->sz, 25, 25, 30);                  // bateria
-        BX(p->x - 0.08f, p->y + 0.14f, p->z, 0.03f, 0.03f, 0.03f, 220, 60, 50);
-        BX(p->x + 0.08f, p->y + 0.14f, p->z, 0.03f, 0.03f, 0.03f, 60, 60, 70);
-        break;
-    }
-    drawBolts(i);
-}
-
-static void drawCar(void) {
-    BX(0, 0.5f, 6, 0.9f, 0.15f, 2.0f, 150, 150, 160);              // chassi
-    BX(0, 0.78f, 4.55f, 0.85f, 0.13f, 0.55f, CR, CG, CB);          // porta-malas
-    BX(0, 0.75f, 7.8f, 0.85f, 0.1f, 0.2f, CR, CG, CB);             // nariz
-    BX(-0.82f, 0.8f, 7.0f, 0.08f, 0.15f, 0.6f, CR, CG, CB);        // paralamas
-    BX( 0.82f, 0.8f, 7.0f, 0.08f, 0.15f, 0.6f, CR, CG, CB);
-    for (int k = 0; k < 4; k++)                                    // colunas
-        BX((k & 1) ? 0.86f : -0.86f, 1.2f, (k & 2) ? 6.4f : 5.0f, 0.05f, 0.4f, 0.05f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
-    BX(0, 1.62f, 5.7f, 0.92f, 0.04f, 0.78f, CR, CG, CB);           // teto
-    BX(-0.62f, 0.78f, 8.02f, 0.14f, 0.08f, 0.03f, 255, 240, 170);  // farois
-    BX( 0.62f, 0.78f, 8.02f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
-    BX(-0.65f, 0.78f, 3.98f, 0.14f, 0.07f, 0.03f, 220, 30, 30);    // lanternas
-    BX( 0.65f, 0.78f, 3.98f, 0.14f, 0.07f, 0.03f, 220, 30, 30);
-    BX(-0.4f, 0.78f, 5.4f, 0.28f, 0.12f, 0.25f, 30, 30, 35);       // interior
-    BX( 0.4f, 0.78f, 5.4f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
-    BX(-0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
-    BX( 0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
-    BX(0, 0.95f, 6.25f, 0.8f, 0.14f, 0.1f, 45, 45, 50);
-    BX(-0.4f, 1.1f, 6.05f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
-    BX(0, 0.8f, 5.75f, 0.08f, 0.1f, 0.35f, 55, 55, 60);
-    BX(0, 0.95f, 5.5f, 0.05f, 0.14f, 0.03f, 90, 90, 95);
-    for (int i = 0; i < NP; i++) drawPart(i);
-}
-
 static void drawUpgrades(int level) {
-    for (int k = 0; k < 3; k++) BX(0, 3.9f, 2.0f + k * 4.0f, 1.2f, 0.04f, 0.12f, 255, 255, 230); // lampadas
-    if (level >= 1) {
-        BX(-1.5f, 0.08f, 6, 0.15f, 0.08f, 2.0f, 220, 180, 30);
-        BX( 1.5f, 0.08f, 6, 0.15f, 0.08f, 2.0f, 220, 180, 30);
-    }
+    for (int k = 0; k < 3; k++) BX(0, 3.9f, 2.0f + k * 4.0f, 1.2f, 0.04f, 0.12f, 255, 255, 230);
+    if (level >= 1) { BX(-2.3f, 0.08f, 6, 0.15f, 0.08f, 2.0f, 220, 180, 30); BX(2.3f, 0.08f, 6, 0.15f, 0.08f, 2.0f, 220, 180, 30); }
     if (level >= 2) {
         BX(-6.5f, 0.9f, 10.8f, 1.5f, 0.05f, 0.5f, 150, 110, 60);
         BX(-7.8f, 0.45f, 10.8f, 0.1f, 0.45f, 0.45f, 110, 80, 40);
         BX(-5.2f, 0.45f, 10.8f, 0.1f, 0.45f, 0.45f, 110, 80, 40);
         BX(-7.0f, 0.98f, 10.8f, 0.3f, 0.03f, 0.05f, 170, 170, 180);
         BX(-6.2f, 0.98f, 10.7f, 0.1f, 0.03f, 0.1f, 200, 50, 40);
-        BX(-5.7f, 0.98f, 10.9f, 0.15f, 0.03f, 0.04f, 170, 170, 180);
     }
     if (level >= 3) {
         BX(6.5f, 1.0f, 11.4f, 1.0f, 1.0f, 0.5f, 200, 40, 40);
@@ -469,123 +352,674 @@ static void drawUpgrades(int level) {
             BX(6.5f, 0.7f + k * 0.6f, 10.88f, 0.3f, 0.03f, 0.02f, 220, 220, 230);
         }
         BX(6.5f, 0.4f, 2.0f, 0.8f, 0.4f, 0.8f, 200, 40, 40);
-        BX(6.5f, 0.85f, 2.0f, 0.3f, 0.03f, 0.05f, 200, 200, 210);
     }
 }
 
-static void drawHands(float bob, float ext) {
+// ================= Veiculos e pecas =================
+#define MAXP 16
+typedef struct {
+    float x, y, z, sx, sy, sz;
+    int kind, price, st, old, nb, tight, open, cover;
+    float hinge;
+    char name[24];
+} Part;
+static Part P[MAXP], SP[MAXP];
+static int NP = 0, SN = 0;
+static int vtype = V_CAR;
+static float VX0 = -1.3f, VX1 = 1.3f, VZ0 = 3.6f, VZ1 = 8.4f;
+static int inv[NV][MAXP];
+
+static Part *BA;
+static int *BN;
+static int BT;
+
+static int addPart(int kind, float x, float y, float z, float sx, float sy, float sz, int cover, float hinge, const char *nm) {
+    Part *p = &BA[*BN];
+    p->x = x; p->y = y; p->z = z; p->sx = sx; p->sy = sy; p->sz = sz;
+    p->kind = kind;
+    p->price = ((int)(KBASE[kind] * VMUL[BT])) / 10 * 10;
+    if (p->price < 10) p->price = 10;
+    p->st = 0; p->old = 0; p->nb = KBOLTS[kind]; p->tight = p->nb; p->open = 0;
+    p->cover = cover; p->hinge = hinge;
+    strncpy(p->name, nm, 23); p->name[23] = 0;
+    return (*BN)++;
+}
+
+static void buildInto(Part *arr, int *cnt, int t, int setg) {
+    BA = arr; BN = cnt; BT = t; *cnt = 0;
+    float x0 = -1.3f, x1 = 1.3f, z0 = 3.6f, z1 = 8.4f;
+    int h;
+    switch (t) {
+    case V_CAR:
+        addPart(K_WHEEL, -1.05f, 0.35f, 4.6f, 0.10f, 0.35f, 0.35f, -1, 0, "RODA TRAS ESQ");
+        addPart(K_WHEEL,  1.05f, 0.35f, 4.6f, 0.10f, 0.35f, 0.35f, -1, 0, "RODA TRAS DIR");
+        addPart(K_WHEEL, -1.05f, 0.35f, 7.4f, 0.10f, 0.35f, 0.35f, -1, 0, "RODA FRENTE ESQ");
+        addPart(K_WHEEL,  1.05f, 0.35f, 7.4f, 0.10f, 0.35f, 0.35f, -1, 0, "RODA FRENTE DIR");
+        h = addPart(K_HOOD, 0, 1.0f, 7.0f, 0.8f, 0.06f, 0.6f, -1, -1, "CAPO");
+        addPart(K_DOOR, -0.95f, 0.85f, 5.7f, 0.05f, 0.30f, 0.5f, -1, 0, "PORTA ESQ");
+        addPart(K_DOOR,  0.95f, 0.85f, 5.7f, 0.05f, 0.30f, 0.5f, -1, 0, "PORTA DIR");
+        addPart(K_TRUNK, 0, 0.95f, 4.5f, 0.8f, 0.05f, 0.5f, -1, 1, "PORTA-MALA");
+        addPart(K_BUMPER, 0, 0.6f, 8.1f, 0.8f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+        addPart(K_BUMPER, 0, 0.6f, 3.9f, 0.8f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+        addPart(K_ENGINE, 0, 0.8f, 7.0f, 0.4f, 0.2f, 0.4f, h, 0, "MOTOR");
+        addPart(K_BATT, 0.5f, 0.8f, 7.5f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+        break;
+    case V_FUSCA:
+        x0 = -1.3f; x1 = 1.3f; z0 = 3.7f; z1 = 8.3f;
+        addPart(K_WHEEL, -1.0f, 0.33f, 4.7f, 0.10f, 0.33f, 0.33f, -1, 0, "RODA TRAS ESQ");
+        addPart(K_WHEEL,  1.0f, 0.33f, 4.7f, 0.10f, 0.33f, 0.33f, -1, 0, "RODA TRAS DIR");
+        addPart(K_WHEEL, -1.0f, 0.33f, 7.3f, 0.10f, 0.33f, 0.33f, -1, 0, "RODA FRENTE ESQ");
+        addPart(K_WHEEL,  1.0f, 0.33f, 7.3f, 0.10f, 0.33f, 0.33f, -1, 0, "RODA FRENTE DIR");
+        h = addPart(K_HOOD, 0, 0.95f, 7.3f, 0.65f, 0.05f, 0.45f, -1, -1, "CAPO DIANTEIRO");
+        addPart(K_DOOR, -0.9f, 0.85f, 5.9f, 0.05f, 0.28f, 0.42f, -1, 0, "PORTA ESQ");
+        addPart(K_DOOR,  0.9f, 0.85f, 5.9f, 0.05f, 0.28f, 0.42f, -1, 0, "PORTA DIR");
+        {
+            int r = addPart(K_TRUNK, 0, 0.95f, 4.8f, 0.65f, 0.05f, 0.45f, -1, 1, "TAMPA TRASEIRA");
+            addPart(K_BUMPER, 0, 0.55f, 8.15f, 0.75f, 0.12f, 0.06f, -1, 0, "PARACHOQUE FRENTE");
+            addPart(K_BUMPER, 0, 0.55f, 3.85f, 0.75f, 0.12f, 0.06f, -1, 0, "PARACHOQUE TRAS");
+            addPart(K_ENGINE, 0, 0.75f, 4.8f, 0.35f, 0.18f, 0.3f, r, 0, "MOTOR");
+        }
+        addPart(K_BATT, 0.45f, 0.78f, 7.3f, 0.12f, 0.1f, 0.12f, h, 0, "BATERIA");
+        break;
+    case V_PICKUP:
+        x0 = -1.4f; x1 = 1.4f; z0 = 3.2f; z1 = 8.8f;
+        addPart(K_WHEEL, -1.1f, 0.4f, 4.4f, 0.12f, 0.4f, 0.4f, -1, 0, "RODA TRAS ESQ");
+        addPart(K_WHEEL,  1.1f, 0.4f, 4.4f, 0.12f, 0.4f, 0.4f, -1, 0, "RODA TRAS DIR");
+        addPart(K_WHEEL, -1.1f, 0.4f, 7.6f, 0.12f, 0.4f, 0.4f, -1, 0, "RODA FRENTE ESQ");
+        addPart(K_WHEEL,  1.1f, 0.4f, 7.6f, 0.12f, 0.4f, 0.4f, -1, 0, "RODA FRENTE DIR");
+        h = addPart(K_HOOD, 0, 1.15f, 7.6f, 0.85f, 0.06f, 0.6f, -1, -1, "CAPO");
+        addPart(K_DOOR, -1.0f, 1.0f, 6.3f, 0.05f, 0.35f, 0.5f, -1, 0, "PORTA ESQ");
+        addPart(K_DOOR,  1.0f, 1.0f, 6.3f, 0.05f, 0.35f, 0.5f, -1, 0, "PORTA DIR");
+        addPart(K_TRUNK, 0, 1.2f, 4.5f, 0.8f, 0.04f, 0.85f, -1, 1, "TAMPA CACAMBA");
+        addPart(K_BUMPER, 0, 0.65f, 8.7f, 0.9f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+        addPart(K_BUMPER, 0, 0.65f, 3.3f, 0.9f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+        addPart(K_ENGINE, 0, 0.95f, 7.6f, 0.4f, 0.22f, 0.4f, h, 0, "MOTOR");
+        addPart(K_BATT, 0.55f, 0.95f, 8.2f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+        break;
+    case V_BUS:
+        x0 = -1.7f; x1 = 1.7f; z0 = 2.2f; z1 = 9.8f;
+        addPart(K_WHEEL, -1.25f, 0.5f, 4.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA TRAS ESQ");
+        addPart(K_WHEEL,  1.25f, 0.5f, 4.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA TRAS DIR");
+        addPart(K_WHEEL, -1.25f, 0.5f, 8.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA FRENTE ESQ");
+        addPart(K_WHEEL,  1.25f, 0.5f, 8.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA FRENTE DIR");
+        h = addPart(K_HOOD, 0, 1.0f, 9.1f, 0.9f, 0.06f, 0.4f, -1, -1, "CAPO FRONTAL");
+        addPart(K_DOOR, -1.4f, 1.2f, 8.2f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA MOTORISTA");
+        addPart(K_DOOR,  1.4f, 1.2f, 8.2f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA FRENTE");
+        addPart(K_DOOR,  1.4f, 1.2f, 5.4f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA MEIO");
+        addPart(K_BUMPER, 0, 0.6f, 9.7f, 1.1f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+        addPart(K_BUMPER, 0, 0.6f, 2.3f, 1.1f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+        addPart(K_ENGINE, 0, 0.8f, 9.1f, 0.45f, 0.2f, 0.3f, h, 0, "MOTOR");
+        addPart(K_BATT, 0.6f, 0.8f, 9.3f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+        break;
+    case V_TRUCK:
+        x0 = -1.7f; x1 = 1.7f; z0 = 1.6f; z1 = 10.4f;
+        addPart(K_WHEEL, -1.2f, 0.55f, 3.2f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA TRAS ESQ");
+        addPart(K_WHEEL,  1.2f, 0.55f, 3.2f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA TRAS DIR");
+        addPart(K_WHEEL, -1.2f, 0.55f, 8.6f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA FRENTE ESQ");
+        addPart(K_WHEEL,  1.2f, 0.55f, 8.6f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA FRENTE DIR");
+        h = addPart(K_HOOD, 0, 1.5f, 9.6f, 0.95f, 0.06f, 0.55f, -1, -1, "CAPO");
+        addPart(K_DOOR, -1.1f, 1.5f, 8.2f, 0.05f, 0.5f, 0.5f, -1, 0, "PORTA ESQ");
+        addPart(K_DOOR,  1.1f, 1.5f, 8.2f, 0.05f, 0.5f, 0.5f, -1, 0, "PORTA DIR");
+        addPart(K_TRUNK, 0, 1.7f, 2.0f, 1.1f, 0.7f, 0.04f, -1, 0, "PORTA DA CARGA");
+        addPart(K_BUMPER, 0, 0.65f, 10.3f, 1.0f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+        addPart(K_BUMPER, 0, 0.65f, 1.7f, 1.0f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+        addPart(K_ENGINE, 0, 1.15f, 9.6f, 0.45f, 0.25f, 0.4f, h, 0, "MOTOR");
+        addPart(K_BATT, 0.6f, 1.15f, 10.0f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+        break;
+    default: // V_MOTO
+        x0 = -0.7f; x1 = 0.7f; z0 = 4.2f; z1 = 7.8f;
+        addPart(K_WHEEL, 0, 0.35f, 7.2f, 0.08f, 0.35f, 0.35f, -1, 0, "RODA FRENTE");
+        addPart(K_WHEEL, 0, 0.35f, 4.8f, 0.09f, 0.35f, 0.35f, -1, 0, "RODA TRAS");
+        addPart(K_ENGINE, 0, 0.65f, 6.0f, 0.2f, 0.2f, 0.3f, -1, 0, "MOTOR");
+        addPart(K_BATT, 0.22f, 0.85f, 5.5f, 0.1f, 0.1f, 0.1f, -1, 0, "BATERIA");
+        break;
+    }
+    if (setg) { vtype = t; VX0 = x0; VX1 = x1; VZ0 = z0; VZ1 = z1; }
+}
+
+static void buildVehicle(int t) { buildInto(P, &NP, t, 1); }
+static void shopBuild(int t) { buildInto(SP, &SN, t, 0); }
+
+static void resetParts(void) {
+    for (int i = 0; i < NP; i++) { P[i].st = 0; P[i].old = 0; P[i].tight = P[i].nb; P[i].open = 0; }
+}
+
+static int hitveh(float x, float z) { return x > VX0 && x < VX1 && z > VZ0 && z < VZ1; }
+static int openable(int k) { return k == K_HOOD || k == K_DOOR || k == K_TRUNK; }
+static int hidden(int i) {
+    int c = P[i].cover;
+    return c >= 0 && P[c].st != 2 && !P[c].open;
+}
+
+// caixa atual da peca (considera aberta)
+static void partBox(int i, float *cx, float *cy, float *cz, float *hx, float *hy, float *hz) {
+    Part *p = &P[i];
+    *cx = p->x; *cy = p->y; *cz = p->z; *hx = p->sx; *hy = p->sy; *hz = p->sz;
+    if (p->open && p->st != 2) {
+        float sgn = (p->x > 0) ? 1.0f : -1.0f;
+        int flat = (p->kind == K_HOOD) || (p->kind == K_TRUNK && p->sy <= p->sx && p->sy <= p->sz);
+        if (flat) {
+            float hg = (p->hinge < 0) ? -1.0f : 1.0f;
+            *cz = p->z + hg * p->sz; *cy = p->y + p->sz; *hy = p->sz; *hz = p->sy;
+        } else if (p->kind == K_DOOR) {
+            *cx = p->x + sgn * p->sz; *cz = p->z + p->sz; *hx = p->sz; *hz = 0.04f;
+        } else if (p->kind == K_TRUNK) {
+            *cx = p->x + p->sx; *cz = p->z - p->sx; *hx = 0.04f; *hz = p->sx;
+        }
+    }
+}
+
+#define BP(cx, cy, cz, hx, hy, hz, r, g, b) \
+    boxf(cx, cy, cz, hx, hy, hz, bad ? 170 : (r), bad ? 50 : (g), bad ? 40 : (b), 0)
+
+static void drawBolts(int i, float cx, float cy, float cz, float hx, float hy, float hz) {
+    Part *p = &P[i];
+    float sgn = (cx > 0) ? 1.0f : -1.0f;
+    int flat = (p->kind == K_HOOD) || (p->kind == K_TRUNK && p->sy <= p->sx && p->sy <= p->sz);
+    for (int k = 0; k < p->nb; k++) {
+        int loose = (k >= p->tight);
+        float o = loose ? 0.045f : 0.0f;
+        float x = cx, y = cy, z = cz;
+        float r = hy * 0.3f;
+        switch (p->kind) {
+        case K_WHEEL: x = cx + sgn * (hx + 0.03f + o); y = cy + ((k & 1) ? r : -r); z = cz + ((k & 2) ? r : -r); break;
+        case K_HOOD: case K_TRUNK:
+            if (flat && !p->open) { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy + hy + o; z = cz + ((p->hinge < 0) ? -hz * 0.8f : hz * 0.8f); }
+            else if (flat) { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy - hy * 0.9f; z = cz + hz + o; }
+            else { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy; z = cz - (hz + 0.02f + o); }
+            break;
+        case K_DOOR:
+            if (!p->open) { x = cx + sgn * (hx + 0.02f + o); y = cy + (k ? hy * 0.65f : -hy * 0.65f); z = cz - hz * 0.85f; }
+            else { x = cx - sgn * hx * 0.9f; y = cy + (k ? hy * 0.65f : -hy * 0.65f); z = cz + hz + o; }
+            break;
+        case K_BUMPER: x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy; z = cz + ((cz > 6.0f) ? (hz + 0.02f + o) : -(hz + 0.02f + o)); break;
+        case K_ENGINE: x = cx + ((k & 1) ? hx * 0.85f : -hx * 0.85f); y = cy + hy + o; z = cz + ((k & 2) ? hz * 0.85f : -hz * 0.85f); break;
+        default: x = cx + (k ? hx * 0.8f : -hx * 0.8f); y = cy + hy + 0.02f + o; z = cz; break;
+        }
+        if (loose) boxf(x, y, z, 0.025f, 0.025f, 0.025f, 240, 170, 30, 0);
+        else       boxf(x, y, z, 0.025f, 0.025f, 0.025f, 190, 190, 200, 0);
+    }
+}
+
+static void drawPart(int i) {
+    Part *p = &P[i];
+    if (p->st == 2 || hidden(i)) return;
+    int bad = (p->st == 1);
+    float cx, cy, cz, hx, hy, hz;
+    partBox(i, &cx, &cy, &cz, &hx, &hy, &hz);
+    float sgn = (cx > 0) ? 1.0f : -1.0f;
+    switch (p->kind) {
+    case K_WHEEL:
+        BP(cx, cy, cz, hx, hy, hz, 35, 35, 38);
+        BX(cx, cy, cz + hz + 0.01f, hx, hy * 0.85f, 0.01f, 25, 25, 28);
+        BX(cx, cy, cz - hz - 0.01f, hx, hy * 0.85f, 0.01f, 25, 25, 28);
+        BP(cx + sgn * hx * 0.9f, cy, cz, 0.04f, hy * 0.5f, hz * 0.5f, 190, 190, 200);
+        BX(cx + sgn * (hx + 0.02f), cy, cz, 0.02f, 0.04f, 0.04f, 90, 90, 95);
+        break;
+    case K_HOOD:
+        BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
+        if (!p->open) {
+            BP(cx - hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
+            BP(cx + hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
+        }
+        break;
+    case K_DOOR:
+        BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
+        if (!p->open) {
+            BX(cx + sgn * (hx + 0.02f), cy + hy * 0.6f, cz + hz * 0.5f, 0.03f, 0.03f, 0.1f, 200, 200, 210);
+            BX(cx + sgn * (hx + 0.02f), cy + hy + 0.15f, cz + hz * 0.8f, 0.03f, 0.05f, 0.08f, 40, 40, 50);
+        }
+        break;
+    case K_TRUNK:
+        BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
+        break;
+    case K_BUMPER:
+        BP(cx, cy, cz, hx, hy, hz, 110, 110, 120);
+        if (cz > 6.0f) BX(cx, cy, cz + hz + 0.01f, hx * 0.45f, hy * 0.35f, 0.01f, 30, 30, 35);
+        else BX(cx, cy, cz - hz - 0.01f, hx * 0.25f, hy * 0.5f, 0.01f, 240, 240, 240);
+        break;
+    case K_ENGINE:
+        BP(cx, cy, cz, hx, hy, hz, 120, 120, 130);
+        for (int k = 0; k < 4; k++) BP(cx, cy + hy + 0.02f, cz - hz * 0.7f + k * hz * 0.47f, hx * 0.3f, 0.05f, 0.06f, 80, 80, 85);
+        BP(cx + hx * 0.6f, cy + hy * 0.25f, cz, 0.05f, hy * 0.5f, hz * 0.75f, 200, 60, 40);
+        break;
+    default:
+        BP(cx, cy, cz, hx, hy, hz, 25, 25, 30);
+        BX(cx - hx * 0.5f, cy + hy + 0.04f, cz, 0.03f, 0.03f, 0.03f, 220, 60, 50);
+        BX(cx + hx * 0.5f, cy + hy + 0.04f, cz, 0.03f, 0.03f, 0.03f, 60, 60, 70);
+        break;
+    }
+    drawBolts(i, cx, cy, cz, hx, hy, hz);
+}
+
+static void drawBody(void) {
+    switch (vtype) {
+    case V_CAR:
+        BX(0, 0.5f, 6, 0.9f, 0.15f, 2.0f, 150, 150, 160);
+        BX(0, 0.72f, 4.5f, 0.85f, 0.1f, 0.55f, CR, CG, CB);
+        BX(0, 0.75f, 7.8f, 0.85f, 0.1f, 0.2f, CR, CG, CB);
+        BX(-0.82f, 0.8f, 7.0f, 0.08f, 0.15f, 0.6f, CR, CG, CB);
+        BX( 0.82f, 0.8f, 7.0f, 0.08f, 0.15f, 0.6f, CR, CG, CB);
+        for (int k = 0; k < 4; k++) BX((k & 1) ? 0.86f : -0.86f, 1.2f, (k & 2) ? 6.4f : 5.0f, 0.05f, 0.4f, 0.05f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+        BX(0, 1.62f, 5.7f, 0.92f, 0.04f, 0.78f, CR, CG, CB);
+        BX(-0.62f, 0.78f, 8.02f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX( 0.62f, 0.78f, 8.02f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX(-0.65f, 0.78f, 3.98f, 0.14f, 0.07f, 0.03f, 220, 30, 30);
+        BX( 0.65f, 0.78f, 3.98f, 0.14f, 0.07f, 0.03f, 220, 30, 30);
+        BX(-0.4f, 0.78f, 5.4f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
+        BX( 0.4f, 0.78f, 5.4f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
+        BX(-0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
+        BX( 0.4f, 1.1f, 5.15f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
+        BX(0, 0.95f, 6.25f, 0.8f, 0.14f, 0.1f, 45, 45, 50);
+        BX(-0.4f, 1.1f, 6.05f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
+        BX(0, 0.8f, 5.75f, 0.08f, 0.1f, 0.35f, 55, 55, 60);
+        break;
+    case V_FUSCA:
+        BX(0, 0.5f, 6, 0.85f, 0.15f, 1.85f, 150, 150, 160);
+        BX(0, 0.78f, 6.1f, 0.8f, 0.13f, 1.6f, CR, CG, CB);
+        BX(0, 1.45f, 5.95f, 0.7f, 0.04f, 0.6f, CR, CG, CB);
+        for (int k = 0; k < 4; k++) BX((k & 1) ? 0.72f : -0.72f, 1.15f, (k & 2) ? 6.4f : 5.5f, 0.04f, 0.3f, 0.04f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+        BX(-1.0f, 0.62f, 4.7f, 0.18f, 0.1f, 0.38f, CR, CG, CB);
+        BX( 1.0f, 0.62f, 4.7f, 0.18f, 0.1f, 0.38f, CR, CG, CB);
+        BX(-1.0f, 0.62f, 7.3f, 0.18f, 0.1f, 0.38f, CR, CG, CB);
+        BX( 1.0f, 0.62f, 7.3f, 0.18f, 0.1f, 0.38f, CR, CG, CB);
+        BX(-0.55f, 0.85f, 8.0f, 0.1f, 0.1f, 0.04f, 255, 240, 170);
+        BX( 0.55f, 0.85f, 8.0f, 0.1f, 0.1f, 0.04f, 255, 240, 170);
+        BX(-0.55f, 0.8f, 3.98f, 0.1f, 0.07f, 0.03f, 220, 30, 30);
+        BX( 0.55f, 0.8f, 3.98f, 0.1f, 0.07f, 0.03f, 220, 30, 30);
+        BX(-0.35f, 0.78f, 5.6f, 0.25f, 0.12f, 0.2f, 40, 30, 30);
+        BX( 0.35f, 0.78f, 5.6f, 0.25f, 0.12f, 0.2f, 40, 30, 30);
+        BX(0, 0.95f, 6.5f, 0.7f, 0.1f, 0.08f, 45, 45, 50);
+        BX(-0.35f, 1.05f, 6.25f, 0.12f, 0.12f, 0.02f, 20, 20, 20);
+        break;
+    case V_PICKUP:
+        BX(0, 0.55f, 6, 0.95f, 0.18f, 2.6f, 150, 150, 160);
+        BX(0, 0.85f, 8.4f, 0.9f, 0.12f, 0.3f, CR, CG, CB);
+        BX(0, 0.78f, 4.5f, 0.9f, 0.04f, 0.9f, 60, 60, 65);
+        BX(-0.92f, 1.05f, 4.5f, 0.04f, 0.27f, 0.9f, CR, CG, CB);
+        BX( 0.92f, 1.05f, 4.5f, 0.04f, 0.27f, 0.9f, CR, CG, CB);
+        BX(0, 1.05f, 5.4f, 0.9f, 0.27f, 0.04f, CR, CG, CB);
+        BX(0, 0.9f, 3.6f, 0.9f, 0.2f, 0.04f, CR, CG, CB);
+        for (int k = 0; k < 4; k++) BX((k & 1) ? 0.93f : -0.93f, 1.45f, (k & 2) ? 6.85f : 5.7f, 0.05f, 0.4f, 0.05f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+        BX(0, 1.88f, 6.28f, 0.95f, 0.04f, 0.68f, CR, CG, CB);
+        BX(-0.62f, 0.9f, 8.72f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX( 0.62f, 0.9f, 8.72f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX(-0.4f, 1.0f, 6.0f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
+        BX( 0.4f, 1.0f, 6.0f, 0.28f, 0.12f, 0.25f, 30, 30, 35);
+        BX(-0.4f, 1.35f, 5.75f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
+        BX( 0.4f, 1.35f, 5.75f, 0.28f, 0.3f, 0.06f, 30, 30, 35);
+        BX(0, 1.2f, 6.85f, 0.85f, 0.14f, 0.08f, 45, 45, 50);
+        break;
+    case V_BUS:
+        BX(0, 0.6f, 6, 1.4f, 0.2f, 3.6f, 150, 150, 160);
+        BX(0, 2.4f, 6, 1.45f, 0.05f, 3.65f, CR, CG, CB);
+        BX(0, 1.45f, 2.45f, 1.4f, 0.8f, 0.04f, CR, CG, CB);
+        BX(0, 1.0f, 6.0f, 1.42f, 0.2f, 3.55f, CR, CG, CB);
+        for (int k = 0; k < 7; k++) {
+            float z = 2.8f + k * 1.0f;
+            BX(-1.42f, 1.9f, z, 0.04f, 0.5f, 0.04f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+            BX( 1.42f, 1.9f, z, 0.04f, 0.5f, 0.04f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+        }
+        for (int r = 0; r < 5; r++) {
+            float z = 3.0f + r * 1.0f;
+            BX(-0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+            BX( 0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+            BX(-0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+            BX( 0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+        }
+        BX(0, 1.35f, 9.35f, 1.4f, 0.3f, 0.05f, 45, 45, 50);
+        BX(-1.0f, 1.2f, 8.9f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
+        BX(-0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX( 0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        break;
+    case V_TRUCK:
+        BX(0, 0.7f, 6, 1.1f, 0.2f, 4.2f, 150, 150, 160);
+        BX(0, 1.25f, 8.7f, 1.1f, 0.35f, 0.6f, CR, CG, CB);
+        for (int k = 0; k < 4; k++) BX((k & 1) ? 1.08f : -1.08f, 1.9f, (k & 2) ? 8.6f : 7.7f, 0.05f, 0.4f, 0.05f, CR * 4 / 5, CG * 4 / 5, CB * 4 / 5);
+        BX(0, 2.3f, 8.15f, 1.1f, 0.04f, 0.6f, CR, CG, CB);
+        BX(-1.18f, 1.6f, 4.9f, 0.04f, 0.9f, 2.9f, 200, 200, 210);
+        BX( 1.18f, 1.6f, 4.9f, 0.04f, 0.9f, 2.9f, 200, 200, 210);
+        BX(0, 2.5f, 4.9f, 1.2f, 0.04f, 2.9f, 200, 200, 210);
+        BX(0, 1.6f, 7.8f, 1.2f, 0.9f, 0.04f, 200, 200, 210);
+        BX(-0.4f, 1.3f, 8.2f, 0.3f, 0.12f, 0.25f, 30, 30, 35);
+        BX( 0.4f, 1.3f, 8.2f, 0.3f, 0.12f, 0.25f, 30, 30, 35);
+        BX(0, 1.5f, 9.05f, 1.0f, 0.14f, 0.08f, 45, 45, 50);
+        BX(-0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        BX( 0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.03f, 255, 240, 170);
+        break;
+    default: // moto
+        BX(0, 0.6f, 6.0f, 0.05f, 0.15f, 0.9f, 120, 120, 130);
+        BX(0, 1.0f, 6.3f, 0.18f, 0.12f, 0.35f, CR, CG, CB);
+        BX(0, 0.95f, 5.4f, 0.15f, 0.05f, 0.4f, 30, 30, 35);
+        BX(0, 0.7f, 7.0f, 0.04f, 0.35f, 0.04f, 160, 160, 170);
+        BX(0, 1.1f, 7.0f, 0.35f, 0.03f, 0.04f, 60, 60, 65);
+        BX(0, 0.95f, 7.3f, 0.1f, 0.1f, 0.05f, 255, 240, 170);
+        BX(0, 0.9f, 4.45f, 0.08f, 0.04f, 0.03f, 220, 30, 30);
+        BX(0, 0.45f, 5.0f, 0.04f, 0.04f, 0.45f, 110, 110, 120);
+        BX(0.25f, 0.4f, 5.0f, 0.05f, 0.05f, 0.6f, 170, 170, 180);
+        break;
+    }
+}
+
+static void drawVehicle(void) {
+    drawBody();
+    for (int i = 0; i < NP; i++) drawPart(i);
+}
+
+// ================= Maos e ferramentas =================
+static void drawHands(float bob, float ext, int tool) {
     float u = bob, d = ext;
     BC(0.34f, -0.50f + u, 0.55f + d, 0.09f, 0.09f, 0.22f, 60, 90, 200);
     BC(0.32f, -0.42f + u, 0.72f + d, 0.065f, 0.065f, 0.15f, 224, 172, 140);
     BC(0.30f, -0.36f + u, 0.95f + d, 0.07f, 0.05f, 0.09f, 224, 172, 140);
-    BC(0.30f, -0.30f + u, 1.05f + d, 0.015f, 0.015f, 0.25f, 170, 170, 185);  // chave inglesa
-    BC(0.30f, -0.29f + u, 1.33f + d, 0.06f, 0.03f, 0.03f, 170, 170, 185);
-    BC(0.30f, -0.29f + u, 1.36f + d, 0.02f, 0.032f, 0.01f, 40, 40, 45);
+    if (tool == 0) {        // chave Philips
+        BC(0.30f, -0.31f + u, 1.02f + d, 0.03f, 0.03f, 0.12f, 220, 50, 40);
+        BC(0.30f, -0.31f + u, 1.24f + d, 0.01f, 0.01f, 0.12f, 180, 180, 190);
+        BC(0.30f, -0.31f + u, 1.37f + d, 0.012f, 0.012f, 0.012f, 90, 90, 100);
+    } else if (tool == 1) { // chave de roda (cruz)
+        BC(0.30f, -0.30f + u, 1.05f + d, 0.015f, 0.015f, 0.3f, 170, 170, 185);
+        BC(0.30f, -0.29f + u, 1.37f + d, 0.04f, 0.04f, 0.03f, 120, 120, 130);
+        BC(0.30f, -0.29f + u, 1.25f + d, 0.12f, 0.015f, 0.015f, 170, 170, 185);
+    } else {                // catraca
+        BC(0.30f, -0.30f + u, 1.05f + d, 0.02f, 0.015f, 0.22f, 200, 200, 210);
+        BC(0.30f, -0.30f + u, 1.30f + d, 0.045f, 0.03f, 0.045f, 160, 160, 170);
+        BC(0.30f, -0.30f + u, 1.37f + d, 0.015f, 0.015f, 0.05f, 120, 120, 130);
+    }
     BC(-0.34f, -0.50f + u, 0.55f + d, 0.09f, 0.09f, 0.22f, 60, 90, 200);
     BC(-0.32f, -0.42f + u, 0.72f + d, 0.065f, 0.065f, 0.15f, 224, 172, 140);
     BC(-0.30f, -0.36f + u, 0.95f + d, 0.07f, 0.05f, 0.09f, 224, 172, 140);
-    BC(-0.30f, -0.28f + u, 1.10f + d, 0.04f, 0.03f, 0.015f, 190, 190, 200);  // chave do carro
+    BC(-0.30f, -0.28f + u, 1.10f + d, 0.04f, 0.03f, 0.015f, 190, 190, 200);
     BC(-0.30f, -0.28f + u, 1.22f + d, 0.012f, 0.015f, 0.1f, 230, 190, 60);
 }
 
-// ---------- Mira: escolhe a peca que esta no centro da tela ----------
+// ================= Mira =================
 static int aim(void) {
     int best = -1;
     float bs = 40.0f;
     for (int i = 0; i < NP; i++) {
-        if ((i == 9 || i == 10) && P[4].st != 2) continue;
-        float s, u, d;
-        tr(P[i].x, P[i].y, P[i].z, &s, &u, &d);
-        if (d < 0.3f || d > 4.5f) continue;
+        if (hidden(i)) continue;
+        float cx, cy, cz, hx, hy, hz, s, u, d;
+        partBox(i, &cx, &cy, &cz, &hx, &hy, &hz);
+        tr(cx, cy, cz, &s, &u, &d);
+        if (d < 0.3f || d > 5.5f) continue;
         float sx = s / d * FOC, sy = u / d * FOC;
-        float r = fmaxf(P[i].sx, fmaxf(P[i].sy, P[i].sz)) / d * FOC;
+        float r = fmaxf(hx, fmaxf(hy, hz)) / d * FOC;
         float sc = sqrtf(sx * sx + sy * sy) - r;
         if (sc < bs) { bs = sc; best = i; }
     }
     return best;
 }
 
-// ---------- Telas ----------
+// ================= Trabalhos (clientes) =================
+typedef struct {
+    const char *name, *who;
+    int type, r, g, b, nb, pay, done;
+    const char *l1, *l2;
+    int shirt[3];
+    int skin;
+} Job;
+#define NJ 7
+static Job J[NJ] = {
+    {"HATCH VERDE", "DONA MARTA", V_CAR, 60, 170, 90, 2, 400, 0, "BATI MEU CARRO ONTEM E ESTRAGOU FEIO.", "CONSEGUE ARRUMAR?", {200, 80, 120}, 0},
+    {"FUSCA AZUL CLARO", "SEU ZE", V_FUSCA, 110, 160, 220, 3, 600, 0, "ESSE FUSCA ERA DO MEU AVO.", "PRECISA FICAR COMO NOVO!", {70, 140, 90}, 1},
+    {"MOTO VERMELHA", "BRUNO", V_MOTO, 200, 50, 45, 2, 500, 0, "CAI DE MOTO E ELA ENTORTOU TODA.", "TEM CONSERTO?", {40, 40, 50}, 2},
+    {"CAMINHONETE BRANCA", "SR. CARLOS", V_PICKUP, 230, 230, 235, 4, 900, 0, "A CAMINHONETE TA FAZENDO BARULHO.", "DA PRA DAR UMA OLHADA?", {180, 120, 60}, 1},
+    {"SEDAN PRATA", "LUCIA", V_CAR, 170, 170, 185, 3, 650, 0, "MEU SEDAN NAO QUER PEGAR DE MANHA.", "SERA QUE E A BATERIA?", {100, 90, 200}, 0},
+    {"ONIBUS ESCOLAR", "DIRETOR PAULO", V_BUS, 240, 190, 40, 5, 1400, 0, "O ONIBUS DA ESCOLA QUEBROU.", "PRECISO DELE NA SEGUNDA!", {60, 60, 70}, 2},
+    {"CAMINHAO AZUL", "TIAO", V_TRUCK, 60, 90, 200, 5, 1500, 0, "MEU CAMINHAO PAROU NA ESTRADA.", "CONSEGUE ARRUMAR HOJE?", {210, 160, 40}, 1},
+};
+static const int SKIN[3][3] = {{245, 205, 170}, {200, 150, 110}, {130, 90, 65}};
+
+static void startjob(int i) {
+    buildVehicle(J[i].type);
+    CR = J[i].r; CG = J[i].g; CB = J[i].b;
+    resetParts();
+    int c = 0, want = J[i].nb < NP ? J[i].nb : NP;
+    while (c < want) { int k = rand() % NP; if (P[k].st == 0) { P[k].st = 1; c++; } }
+}
+
+static void showVehicle(int type, int r, int g, int b) {
+    buildVehicle(type);
+    CR = r; CG = g; CB = b;
+    resetParts();
+}
+
+// ================= Interface =================
 static void endframe(void) {
+    audio_update();
     gsKit_queue_exec(gs);
     prims = 0;
     gsKit_sync_flip(gs);
 }
 
-static void screenTitle(int menu) {
-    gsKit_clear(gs, COL(20, 22, 40));
-    rect(0, 120, W, 128, COL(230, 180, 30));
-    rect(0, 300, W, 308, COL(230, 180, 30));
-    ctext(56, "OFICINA PS2", 5, COL(255, 255, 255));
-    ctext(150, "CONSERTE OS CARROS DA CIDADE", 2, COL(180, 200, 255));
-    const char *it[3] = {"COMECAR", "LOJA DE PECAS", "COMO JOGAR"};
-    for (int i = 0; i < 3; i++) {
-        u64 c = (i == menu) ? COL(255, 230, 0) : COL(255, 255, 255);
-        if (i == menu) ptext(150, 185 + i * 40, ">", 3, c);
-        ctext(185 + i * 40, it[i], 3, c);
+static void bg(void) {
+    for (int i = 0; i < 8; i++) rect(0, i * 56, W, (i + 1) * 56, COL(16 + i * 3, 18 + i * 3, 36 + i * 5));
+}
+
+static void panel(int x, int y, int w, int h) {
+    rect(x, y, x + w, y + h, COL(12, 12, 18));
+    rect(x + 2, y + 2, x + w - 2, y + h - 2, COL(130, 135, 155));
+    rect(x + 4, y + 4, x + w - 4, y + h - 4, COL(48, 52, 70));
+}
+
+static int glyph(int x, int y, const char *k) {
+    u64 c = COL(90, 90, 100);
+    if (!strcmp(k, "X")) c = COL(70, 120, 230);
+    else if (!strcmp(k, "O")) c = COL(220, 70, 70);
+    else if (!strcmp(k, "Q")) c = COL(220, 100, 180);
+    else if (!strcmp(k, "T")) c = COL(60, 190, 110);
+    else {
+        char lab[16];
+        strcpy(lab, !strcmp(k, "ST") ? "START" : !strcmp(k, "SE") ? "SELECT" : !strcmp(k, "LS") ? "ANALOG E" :
+                    !strcmp(k, "RS") ? "ANALOG D" : !strcmp(k, "DP") ? "DIRECIONAL" : k);
+        int w = (int)strlen(lab) * 6 + 10;
+        rect(x, y + 4, x + w, y + 20, COL(12, 12, 18));
+        rect(x + 1, y + 5, x + w - 1, y + 19, COL(100, 104, 120));
+        text(x + 5, y + 8, lab, 1, WHITE);
+        return w;
     }
-    ctext(340, "CIMA/BAIXO ESCOLHE   X CONFIRMA", 1, COL(180, 180, 200));
+    rect(x, y, x + 22, y + 22, COL(12, 12, 18));
+    rect(x + 1, y + 1, x + 21, y + 21, c);
+    if (k[0] == 'X') text(x + 6, y + 4, "X", 2, WHITE);
+    else if (k[0] == 'O') text(x + 6, y + 4, "O", 2, WHITE);
+    else if (k[0] == 'Q') { rect(x + 6, y + 6, x + 16, y + 16, WHITE); rect(x + 8, y + 8, x + 14, y + 14, c); }
+    else { tri2(x + 11, y + 4, x + 4, y + 17, x + 18, y + 17, WHITE); tri2(x + 11, y + 9, x + 8, y + 15, x + 14, y + 15, c); }
+    return 22;
+}
+
+// "X=COMPRAR|O=VOLTAR" -> barra de dicas no rodape (estilo Minecraft Legacy)
+static void hintbar(const char *spec) {
+    rect(0, H - 34, W, H, COL(12, 12, 18));
+    rect(0, H - 35, W, H - 34, COL(110, 114, 135));
+    char tmp[200];
+    strncpy(tmp, spec, 199); tmp[199] = 0;
+    int x = 10;
+    for (char *tok = strtok(tmp, "|"); tok; tok = strtok(NULL, "|")) {
+        char *eq = strchr(tok, '=');
+        if (!eq) continue;
+        *eq = 0;
+        x += glyph(x, H - 28, tok) + 4;
+        text(x, H - 21, eq + 1, 1, COL(235, 235, 245));
+        x += (int)strlen(eq + 1) * 6 + 14;
+    }
+}
+
+static void person(int x, int y, int sc, const int *skin, const int *shirt, int hairv) {
+    u64 sk = COL(skin[0], skin[1], skin[2]);
+    u64 hr = hairv == 0 ? COL(90, 55, 25) : hairv == 1 ? COL(30, 30, 35) : COL(200, 170, 80);
+    rect(x + 2 * sc, y, x + 8 * sc, y + 2 * sc, hr);
+    rect(x + 2 * sc, y + 2 * sc, x + 8 * sc, y + 6 * sc, sk);
+    rect(x + 3 * sc, y + 3 * sc, x + 4 * sc, y + 4 * sc, COL(20, 20, 20));
+    rect(x + 6 * sc, y + 3 * sc, x + 7 * sc, y + 4 * sc, COL(20, 20, 20));
+    rect(x + 4 * sc, y + 5 * sc, x + 6 * sc, y + 5 * sc + sc / 2, COL(150, 50, 50));
+    rect(x + 1 * sc, y + 6 * sc, x + 9 * sc, y + 13 * sc, COL(shirt[0], shirt[1], shirt[2]));
+    rect(x, y + 7 * sc, x + sc, y + 12 * sc, sk);
+    rect(x + 9 * sc, y + 7 * sc, x + 10 * sc, y + 12 * sc, sk);
+    rect(x + 2 * sc, y + 13 * sc, x + 8 * sc, y + 19 * sc, COL(50, 60, 110));
+    rect(x + 2 * sc, y + 19 * sc, x + 4 * sc, y + 20 * sc, COL(25, 25, 25));
+    rect(x + 6 * sc, y + 19 * sc, x + 8 * sc, y + 20 * sc, COL(25, 25, 25));
+}
+
+static void orbitCam(float a, float rad, float yawoff, float pit) {
+    float cz = (VZ0 + VZ1) * 0.5f;
+    if (rad > 8.0f) rad = 8.0f;
+    camx = -sinf(a) * rad;
+    camz = cz - cosf(a) * rad;
+    yaw = a + yawoff;
+    pitch = pit;
+    setcam();
+}
+
+static int titleType = -1;
+static void screenTitle(int menu, unsigned frame) {
+    int t = (int)((frame / 480) % NV);
+    if (t != titleType) { titleType = t; showVehicle(t, VCOL[t][0], VCOL[t][1], VCOL[t][2]); }
+    orbitCam(frame * 0.012f, (VZ1 - VZ0) * 0.55f + 3.5f, -0.42f, -0.12f);
+    gsKit_clear(gs, COL(25, 28, 45));
+    room();
+    flush(0);
+    drawVehicle();
+    flush(1);
+    // metade esquerda: menu
+    panel(14, 14, 290, H - 28);
+    ptext(34, 40, "OFICINA", 5, COL(255, 230, 0));
+    ptext(34, 84, "PS2", 5, WHITE);
+    rect(34, 128, 284, 132, COL(230, 180, 30));
+    static const char *it[3] = {"COMECAR", "TUTORIAL", "LOJA DE PECAS"};
+    for (int i = 0; i < 3; i++) {
+        int y = 160 + i * 52;
+        if (i == menu) { rect(28, y - 8, 290, y + 34, COL(70, 90, 160)); ptext(36, y, ">", 3, COL(255, 230, 0)); }
+        ptext(66, y, it[i], 3, i == menu ? COL(255, 230, 0) : WHITE);
+    }
+    ptext(34, 336, VN[t], 2, COL(180, 200, 255));
+    ptext(34, 360, "CONSERTE OS VEICULOS DA CIDADE", 1, COL(200, 200, 215));
+    hintbar("DP=ESCOLHER|X=CONFIRMAR|R3=RADIO|L3=MUSICA");
     endframe();
 }
 
-static void screenHelp(void) {
-    gsKit_clear(gs, COL(20, 22, 40));
-    ctext(24, "COMO JOGAR", 4, COL(255, 230, 0));
-    static const char *L[] = {
-        "ANALOGICO ESQ: ANDAR", "ANALOGICO DIR: OLHAR", "MIRE NA PECA PARA SELECIONAR",
-        "X: AFROUXAR PARAFUSO / TIRAR PECA", "QUADRADO: COLOCAR A PECA VELHA",
-        "QUADRADO + GIRAR ANALOGICO DIR: APERTAR", "BOLINHA: INSTALAR PECA DA LOJA",
-        "SELECT: LOJA DE PECAS", "TRIANGULO: MELHORAR A OFICINA", "START: LISTA DE CARROS",
-        "TIRE O CAPO ANTES DO MOTOR E BATERIA"};
-    for (int i = 0; i < 11; i++) ctext(84 + i * 27, L[i], 2, COL(255, 255, 255));
-    ctext(400, "O: VOLTAR", 2, COL(180, 200, 255));
+static void screenTuto(int page) {
+    static const char *T[6] = {"ANDAR E OLHAR", "ABRIR SEM REMOVER", "AS CHAVES", "PARAFUSOS", "PECAS E LOJA", "RADIO E OFICINA"};
+    static const char *L[6][4] = {
+        {"ANALOGICO ESQUERDO: ANDAR", "ANALOGICO DIREITO: OLHAR", "MIRE NA PECA PARA SELECIONAR", "O CONTORNO AMARELO MOSTRA A PECA"},
+        {"BOLINHA ABRE E FECHA O CAPO,", "O PORTA-MALAS E AS PORTAS.", "MOTOR E BATERIA FICAM ESCONDIDOS", "ATE VOCE ABRIR O CAPO."},
+        {"L1 E R1 TROCAM DE CHAVE.", "PHILIPS: CAPO, PORTAS, PARACHOQUES", "CHAVE DE RODA: RODAS", "CATRACA: MOTOR E BATERIA"},
+        {"X AFROUXA UM PARAFUSO.", "TUDO SOLTO? X TIRA A PECA.", "PARA APERTAR: SEGURE QUADRADO", "E GIRE O ANALOGICO DIREITO."},
+        {"SELECT ABRE A LOJA DE PECAS.", "COMPRE A PECA DO SEU VEICULO.", "COM A PECA NO ESTOQUE, MIRE NO", "ESPACO VAZIO E APERTE BOLINHA."},
+        {"R3 LIGA E DESLIGA O RADIO.", "L3 PULA PARA OUTRA MUSICA.", "TRIANGULO MELHORA A OFICINA.", "START ABRE A LISTA DE CARROS."}};
+    bg();
+    panel(30, 20, W - 60, 70);
+    char buf[40];
+    sprintf(buf, "TUTORIAL %d/6", page + 1);
+    ptext(54, 34, buf, 2, COL(180, 200, 255));
+    ptext(54, 56, T[page], 3, COL(255, 230, 0));
+    panel(30, 104, W - 60, 270);
+    for (int i = 0; i < 4; i++) ptext(56, 130 + i * 52, L[page][i], 2, WHITE);
+    hintbar("DP=PAGINA|X=PROXIMA|O=VOLTAR");
     endframe();
 }
 
 static void screenList(int lsel, int cur, int msgt, int money, int level) {
-    char buf[64];
-    gsKit_clear(gs, COL(20, 22, 40));
-    ctext(14, "LISTA DE CARROS", 4, COL(255, 230, 0));
-    sprintf(buf, "$ %d    OFICINA NIVEL %d", money, level);
-    ctext(52, buf, 2, COL(120, 220, 120));
-    if (msgt > 0) ctext(76, "CARRO PRONTO! VOCE RECEBEU O PAGAMENTO", 2, COL(255, 255, 255));
-    for (int i = 0; i < 5; i++) {
-        int y = 104 + i * 58;
-        if (i == lsel) rect(30, y - 4, 610, y + 48, COL(40, 50, 90));
-        rect(44, y + 4, 84, y + 40, COL(J[i].r, J[i].g, J[i].b));
-        ptext(100, y, J[i].name, 3, J[i].done ? COL(130, 130, 130) : COL(255, 255, 255));
-        sprintf(buf, "PECAS COM DEFEITO: %d   PAGA: $%d", J[i].nb, J[i].pay);
-        ptext(100, y + 28, buf, 2, COL(180, 200, 255));
-        if (J[i].done) ptext(540, y + 8, "OK", 3, COL(80, 230, 100));
-    }
-    ctext(404, cur >= 0 ? "X ESCOLHER   SELECT LOJA   O VOLTAR AO CARRO" : "X ESCOLHER   SELECT LOJA   O VOLTAR", 1, COL(180, 180, 200));
-    endframe();
-}
-
-static void screenShop(int shsel, int money, int level) {
     char buf[80];
-    gsKit_clear(gs, COL(20, 22, 40));
-    ctext(12, "LOJA DE PECAS", 4, COL(255, 230, 0));
-    sprintf(buf, "$ %d", money);
-    ctext(48, buf, 3, COL(120, 220, 120));
-    for (int i = 0; i < NP; i++) {
-        int y = 84 + i * 28;
-        if (i == shsel) rect(30, y - 3, 610, y + 21, COL(40, 50, 90));
-        ptext(44, y, PN[i], 2, COL(255, 255, 255));
-        sprintf(buf, "$%d", pprice(i, level));
-        ptext(380, y, buf, 2, COL(255, 230, 0));
-        sprintf(buf, "TEM: %d", inv[i]);
-        ptext(500, y, buf, 2, COL(180, 200, 255));
+    bg();
+    panel(10, 8, W - 20, 62);
+    ptext(30, 20, "LISTA DE CARROS", 3, COL(255, 230, 0));
+    sprintf(buf, "$ %d   OFICINA NIVEL %d", money, level);
+    ptext(30, 48, buf, 2, COL(120, 220, 120));
+    if (msgt > 0) ptext(330, 52, "CARRO PRONTO! PAGO!", 2, WHITE);
+    int top = lsel - 2;
+    if (top < 0) top = 0;
+    if (top > NJ - 5) top = NJ - 5;
+    for (int r = 0; r < 5; r++) {
+        int i = top + r, y = 82 + r * 66;
+        panel(10, y, W - 20, 60);
+        if (i == lsel) rect(14, y + 4, W - 14, y + 56, COL(70, 90, 160));
+        rect(24, y + 10, 70, y + 50, COL(J[i].r, J[i].g, J[i].b));
+        rect(24, y + 10, 70, y + 13, COL(255, 255, 255));
+        ptext(84, y + 10, J[i].name, 2, J[i].done ? COL(130, 130, 130) : WHITE);
+        sprintf(buf, "%s   %s   DEFEITOS: %d", VN[J[i].type], J[i].who, J[i].nb);
+        ptext(84, y + 34, buf, 1, COL(200, 210, 240));
+        sprintf(buf, "$%d", J[i].pay);
+        ptext(520, y + 14, buf, 3, COL(255, 230, 0));
+        if (J[i].done) ptext(520, y + 40, "FEITO", 2, COL(80, 230, 100));
     }
-    ctext(404, "X COMPRAR   O VOLTAR", 2, COL(180, 180, 200));
+    hintbar(cur >= 0 ? "DP=ESCOLHER|X=FALAR COM O CLIENTE|SE=LOJA|O=VOLTAR AO CARRO" : "DP=ESCOLHER|X=FALAR COM O CLIENTE|SE=LOJA|O=VOLTAR");
     endframe();
 }
 
-// ---------- Main ----------
+static void screenTalk(int job, int talkT, unsigned frame) {
+    Job *j = &J[job];
+    orbitCam(0.55f + sinf(frame * 0.01f) * 0.15f, (VZ1 - VZ0) * 0.55f + 3.5f, 0.0f, -0.28f);
+    gsKit_clear(gs, COL(25, 28, 45));
+    room();
+    flush(0);
+    drawVehicle();
+    flush(1);
+    // nome do cliente e balao de fala
+    panel(10, 8, 300, 44);
+    ptext(26, 22, j->who, 2, COL(255, 230, 0));
+    person(30, 262, 7, SKIN[j->skin], j->shirt, job % 3);
+    // balao
+    rect(168, 262, 628, 400, COL(20, 20, 25));
+    rect(170, 264, 626, 398, COL(250, 250, 250));
+    tri2(172, 320, 148, 336, 172, 346, COL(20, 20, 25));
+    tri2(174, 324, 154, 336, 174, 342, COL(250, 250, 250));
+    int n = talkT / 2;
+    int len1 = (int)strlen(j->l1), len2 = (int)strlen(j->l2);
+    char b1[64], b2[64];
+    int c1 = n < len1 ? n : len1;
+    int c2 = n - len1; if (c2 < 0) c2 = 0; if (c2 > len2) c2 = len2;
+    strncpy(b1, j->l1, c1); b1[c1] = 0;
+    strncpy(b2, j->l2, c2); b2[c2] = 0;
+    text(186, 286, b1, 2, COL(30, 30, 40));
+    text(186, 318, b2, 2, COL(30, 30, 40));
+    char buf[64];
+    sprintf(buf, "PAGA $%d   DEFEITOS: %d", j->pay, j->nb);
+    text(186, 366, buf, 2, COL(60, 110, 60));
+    hintbar(n >= len1 + len2 ? "X=ACEITAR O SERVICO|O=RECUSAR" : "X=PULAR TEXTO|O=RECUSAR");
+    endframe();
+}
+
+static void screenShop(int tab, int shsel, int money, int level) {
+    char buf[80];
+    static const u64 KC[NK] = {0, 0, 0, 0, 0, 0, 0};
+    (void)KC;
+    bg();
+    panel(10, 6, W - 20, 44);
+    ptext(24, 16, "LOJA DE PECAS", 3, COL(255, 230, 0));
+    sprintf(buf, "$ %d", money);
+    ptext(430, 18, buf, 3, COL(120, 220, 120));
+    for (int i = 0; i < NV; i++) {
+        int x = 10 + i * 104;
+        panel(x, 54, 100, 26);
+        if (i == tab) rect(x + 4, 58, x + 96, 76, COL(70, 90, 160));
+        text(x + 8, 62, VN[i], 1, i == tab ? COL(255, 230, 0) : WHITE);
+    }
+    panel(10, 84, W - 20, H - 84 - 40);
+    for (int i = 0; i < SN; i++) {
+        int y = 94 + i * 26;
+        if (i == shsel) rect(16, y - 3, W - 16, y + 21, COL(70, 90, 160));
+        int k = SP[i].kind;
+        u64 ic = k == K_WHEEL ? COL(40, 40, 45) : k == K_ENGINE ? COL(140, 140, 150) : k == K_BATT ? COL(30, 30, 35) :
+                 k == K_BUMPER ? COL(120, 120, 130) : COL(VCOL[tab][0], VCOL[tab][1], VCOL[tab][2]);
+        rect(24, y, 44, y + 18, COL(12, 12, 18));
+        rect(26, y + 2, 42, y + 16, ic);
+        ptext(54, y + 2, SP[i].name, 2, WHITE);
+        sprintf(buf, "$%d", SP[i].price * (10 - level) / 10);
+        ptext(380, y + 2, buf, 2, COL(255, 230, 0));
+        sprintf(buf, "TEM: %d", inv[tab][i]);
+        ptext(500, y + 2, buf, 2, COL(180, 200, 255));
+    }
+    hintbar("DP=ESCOLHER|X=COMPRAR|L1=VEICULO|R1=VEICULO|O=VOLTAR");
+    endframe();
+}
+
+// ================= Main =================
 static float ax(int v) {
     float f = (v - 128) / 128.0f;
     return (fabsf(f) < 0.2f) ? 0.0f : f;
 }
+
+static int toolsfx(int t) { return t == 0 ? SFX_PHILIPS : t == 1 ? SFX_WHEEL : SFX_RATCHET; }
 
 int main(void) {
     SifInitRpc(0);
@@ -594,9 +1028,10 @@ int main(void) {
     padInit(0);
     padPortOpen(0, 0, padBuf);
     while (padGetState(0, 0) != PAD_STATE_STABLE && padGetState(0, 0) != PAD_STATE_FINDCTP1) {}
-    padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK); // liga os analogicos
+    padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK);
     while (padGetReqState(0, 0) == PAD_RSTAT_BUSY) {}
-    int xok = x360_init(); // carrega usbd.irx + x360pad.irx
+    int xok = x360_init();
+    audio_init();
 
     gs = gsKit_init_global();
     gs->PSM = GS_PSM_CT24;
@@ -607,11 +1042,14 @@ int main(void) {
     gsKit_init_screen(gs);
     gsKit_mode_switch(gs, GS_ONESHOT);
 
-    int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0, shsel = 0, shopback = S_TITLE, warn = 0;
-    int money = 1000, level = 0, act = 0, haveAng = 0;
+    int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0;
+    int shtab = 0, shsel = 0, shopback = S_TITLE, tpage = 0, talkJob = 0, talkT = 0;
+    int money = 1000, level = 0, act = 0, haveAng = 0, tool = 0, warn = 0, warnk = 0, tq = 0;
     float lastAng = 0, prog = 0;
     unsigned prev = 0, frame = 0;
     srand(1234);
+    buildVehicle(V_CAR);
+    resetParts();
 
     for (;;) {
         frame++;
@@ -622,7 +1060,7 @@ int main(void) {
             pr = 0xffff ^ b.btns;
             lx = b.ljoy_h; ly = b.ljoy_v; rx = b.rjoy_h; ry = b.rjoy_v;
         }
-        if (xok) { // manete de Xbox 360 por USB: soma botoes e usa os analogicos dela se mexerem
+        if (xok) {
             unsigned xp;
             int a, b2, c, d;
             if (x360_read(&xp, &a, &b2, &c, &d)) {
@@ -634,87 +1072,121 @@ int main(void) {
         unsigned hit = pr & ~prev;
         prev = pr;
         prims = 0;
+        if (hit & PAD_R3) radio_toggle();
+        if (hit & PAD_L3) radio_next();
 
         if (state == S_TITLE) {
-            if (hit & PAD_UP)   menu = (menu + 2) % 3;
-            if (hit & PAD_DOWN) menu = (menu + 1) % 3;
+            if (hit & PAD_UP)   { menu = (menu + 2) % 3; sfx(SFX_BLIP); }
+            if (hit & PAD_DOWN) { menu = (menu + 1) % 3; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) {
+                sfx(SFX_CLICK);
                 if (menu == 0) state = S_LIST;
-                else if (menu == 1) { shopback = S_TITLE; state = S_SHOP; }
-                else state = S_HELP;
+                else if (menu == 1) { tpage = 0; state = S_TUTO; }
+                else { shopback = S_TITLE; shtab = 0; shsel = 0; shopBuild(shtab); state = S_SHOP; }
             }
-            screenTitle(menu);
+            screenTitle(menu, frame);
             continue;
         }
-        if (state == S_HELP) {
-            if (hit & (PAD_CIRCLE | PAD_CROSS)) state = S_TITLE;
-            screenHelp();
+        if (state == S_TUTO) {
+            if (hit & (PAD_RIGHT | PAD_R1)) { if (tpage < 5) tpage++; sfx(SFX_BLIP); }
+            if (hit & (PAD_LEFT | PAD_L1))  { if (tpage > 0) tpage--; sfx(SFX_BLIP); }
+            if (hit & PAD_CROSS) { if (tpage < 5) tpage++; else state = S_TITLE; sfx(SFX_BLIP); }
+            if (hit & PAD_CIRCLE) state = S_TITLE;
+            screenTuto(tpage);
             continue;
         }
         if (state == S_SHOP) {
-            if (hit & PAD_UP)   shsel = (shsel + NP - 1) % NP;
-            if (hit & PAD_DOWN) shsel = (shsel + 1) % NP;
-            if ((hit & PAD_CROSS) && money >= pprice(shsel, level) && inv[shsel] < 9) {
-                money -= pprice(shsel, level);
-                inv[shsel]++;
+            if (hit & PAD_UP)   { shsel = (shsel + SN - 1) % SN; sfx(SFX_BLIP); }
+            if (hit & PAD_DOWN) { shsel = (shsel + 1) % SN; sfx(SFX_BLIP); }
+            if (hit & PAD_R1) { shtab = (shtab + 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
+            if (hit & PAD_L1) { shtab = (shtab + NV - 1) % NV; shopBuild(shtab); shsel = 0; sfx(SFX_BLIP); }
+            if (hit & PAD_CROSS) {
+                int pc = SP[shsel].price * (10 - level) / 10;
+                if (money >= pc && inv[shtab][shsel] < 9) { money -= pc; inv[shtab][shsel]++; sfx(SFX_BUY); }
+                else sfx(SFX_ERR);
             }
             if (hit & PAD_CIRCLE) state = shopback;
-            screenShop(shsel, money, level);
+            screenShop(shtab, shsel, money, level);
             continue;
         }
         if (state == S_LIST) {
-            if (hit & PAD_SELECT) { shopback = S_LIST; state = S_SHOP; continue; }
-            if (hit & PAD_UP)   lsel = (lsel + 4) % 5;
-            if (hit & PAD_DOWN) lsel = (lsel + 1) % 5;
+            if (hit & PAD_SELECT) { shopback = S_LIST; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
+            if (hit & PAD_UP)   { lsel = (lsel + NJ - 1) % NJ; sfx(SFX_BLIP); }
+            if (hit & PAD_DOWN) { lsel = (lsel + 1) % NJ; sfx(SFX_BLIP); }
             if ((hit & PAD_CROSS) && !J[lsel].done) {
-                startjob(lsel);
-                cur = lsel;
-                camx = 0; camz = -2; yaw = 0; pitch = 0;
-                gfx = 0; gfz = 1; gsp = 0; gcp = 1;
-                state = S_GAME;
+                talkJob = lsel; talkT = 0; cur = -1;
+                showVehicle(J[lsel].type, J[lsel].r, J[lsel].g, J[lsel].b);
+                state = S_TALK;
+                sfx(SFX_CLICK);
             }
             if (hit & PAD_CIRCLE) state = (cur >= 0) ? S_GAME : S_TITLE;
             if (msgt > 0) msgt--;
             screenList(lsel, cur, msgt, money, level);
             continue;
         }
+        if (state == S_TALK) {
+            talkT++;
+            int total = (int)(strlen(J[talkJob].l1) + strlen(J[talkJob].l2));
+            if (hit & PAD_CROSS) {
+                if (talkT / 2 < total) talkT = total * 2;
+                else {
+                    startjob(talkJob);
+                    cur = talkJob;
+                    camx = 0; camz = -2; yaw = 0; pitch = 0; setcam();
+                    haveAng = 0; prog = 0; tool = 0;
+                    state = S_GAME;
+                    sfx(SFX_BELL);
+                    continue;
+                }
+            }
+            if (hit & PAD_CIRCLE) state = S_LIST;
+            screenTalk(talkJob, talkT, frame);
+            continue;
+        }
 
         // ================= JOGO =================
         if (hit & PAD_START) { state = S_LIST; continue; }
+        if (hit & PAD_SELECT) { shopback = S_GAME; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
+        if (hit & PAD_R1) { tool = (tool + 1) % 3; sfx(SFX_CLICK); }
+        if (hit & PAD_L1) { tool = (tool + 2) % 3; sfx(SFX_CLICK); }
 
-        if (hit & PAD_SELECT) { shopback = S_GAME; state = S_SHOP; continue; }
-
-        // Mira e aperto de parafuso (segure quadrado e gire o analogico direito)
+        setcam();
         int sel = aim();
         int tighten = 0;
-        if (sel >= 0 && (pr & PAD_SQUARE) && P[sel].st != 2 && P[sel].tight < P[sel].nb) tighten = 1;
+        if (sel >= 0) {
+            Part *p = &P[sel];
+            if ((pr & PAD_SQUARE) && p->st != 2 && p->tight < p->nb) {
+                if (tool == KTOOL[p->kind]) tighten = 1;
+                else if (hit & PAD_SQUARE) { warn = 120; warnk = 2; sfx(SFX_ERR); }
+            }
+        }
         if (tighten) {
+            Part *p = &P[sel];
             float sx = (rx - 128) / 128.0f, sy = (128 - ry) / 128.0f;
             if (sqrtf(sx * sx + sy * sy) > 0.6f) {
                 float a = atan2f(sy, sx);
                 if (haveAng) {
                     float dd = a - lastAng;
-                    while (dd > 3.14159f) dd -= 6.28318f;
-                    while (dd < -3.14159f) dd += 6.28318f;
-                    if (dd < 0) prog += -dd; // so conta o sentido horario
+                    while (dd > 3.14159f) dd -= PI2;
+                    while (dd < -3.14159f) dd += PI2;
+                    if (dd < 0) prog += -dd;
                 }
                 lastAng = a;
                 haveAng = 1;
             } else haveAng = 0;
-            if (prog >= 6.28318f) { P[sel].tight++; prog = 0; haveAng = 0; act = 12; }
-        } else { prog = 0; haveAng = 0; }
+            int q = (int)(prog / 1.5708f);
+            if (q != tq) { if (q > tq) sfx(toolsfx(tool)); tq = q; }
+            if (prog >= PI2) { p->tight++; prog = 0; tq = 0; haveAng = 0; act = 12; sfx(SFX_CLICK); }
+        } else { prog = 0; haveAng = 0; tq = 0; }
 
-        // Olhar: analogico direito (parado enquanto aperta parafuso)
+        // Olhar e andar
         if (!tighten) {
-            yaw += ax(rx) * 0.05f + ((pr & PAD_R1) ? 0.04f : 0.0f) - ((pr & PAD_L1) ? 0.04f : 0.0f);
+            yaw += ax(rx) * 0.05f;
             pitch -= ax(ry) * 0.04f;
         }
         if (pitch > 1.0f) pitch = 1.0f;
         if (pitch < -1.0f) pitch = -1.0f;
-        gfx = sinf(yaw); gfz = cosf(yaw);
-        gsp = sinf(pitch); gcp = cosf(pitch);
-
-        // Andar: analogico esquerdo (direcional tambem anda)
+        setcam();
         float fw = -ax(ly), sd = ax(lx);
         if (pr & PAD_UP) fw = 1.0f;
         if (pr & PAD_DOWN) fw = -1.0f;
@@ -726,9 +1198,9 @@ int main(void) {
         camz += (gfz * fw - gfx * sd) * 0.08f;
         if (camx < -7.5f) camx = -7.5f; if (camx > 7.5f) camx = 7.5f;
         if (camz < -3.5f) camz = -3.5f; if (camz > 11.5f) camz = 11.5f;
-        if (HITCAR(camx, camz)) {
-            if (!HITCAR(camx, oz)) camz = oz;
-            else if (!HITCAR(ox, camz)) camx = ox;
+        if (hitveh(camx, camz)) {
+            if (!hitveh(camx, oz)) camz = oz;
+            else if (!hitveh(ox, camz)) camx = ox;
             else { camx = ox; camz = oz; }
         }
         float moved = fabsf(camx - ox) + fabsf(camz - oz);
@@ -737,36 +1209,44 @@ int main(void) {
         if (warn > 0) warn--;
         if (sel >= 0) {
             Part *p = &P[sel];
-            if (hit & PAD_CROSS) { // afrouxar parafuso; sem parafusos presos, tira a peca
+            int need = KTOOL[p->kind];
+            if (hit & PAD_CROSS) {
                 if (p->st != 2) {
-                    if (p->tight > 0) p->tight--;
-                    else { p->old = p->st; p->st = 2; }
-                    act = 12;
+                    if (p->tight > 0) {
+                        if (tool == need) { p->tight--; act = 12; sfx(toolsfx(tool)); }
+                        else { warn = 120; warnk = 2; sfx(SFX_ERR); }
+                    } else { p->old = p->st; p->st = 2; p->open = 0; act = 12; sfx(SFX_CLUNK); }
                 }
             }
-            if ((hit & PAD_SQUARE) && p->st == 2) { p->st = p->old; p->tight = 0; act = 12; } // peca velha de volta
-            if ((hit & PAD_CIRCLE) && p->st == 2) { // instalar peca comprada na loja
-                if (inv[sel] > 0) { inv[sel]--; p->st = 0; p->tight = 0; act = 12; }
-                else warn = 120;
+            if ((hit & PAD_SQUARE) && p->st == 2) { p->st = p->old; p->tight = 0; act = 12; sfx(SFX_CLICK); }
+            if (hit & PAD_CIRCLE) {
+                if (p->st == 2) {
+                    if (inv[vtype][sel] > 0) { inv[vtype][sel]--; p->st = 0; p->tight = 0; p->open = 0; act = 12; sfx(SFX_CLICK); }
+                    else { warn = 120; warnk = 1; sfx(SFX_ERR); }
+                } else if (openable(p->kind)) {
+                    p->open = !p->open; act = 12; sfx(p->open ? SFX_OPEN : SFX_CLOSE);
+                }
             }
         }
         if ((hit & PAD_TRIANGLE) && level < 3 && money >= 300 * (level + 1)) {
             money -= 300 * (level + 1);
             level++;
+            sfx(SFX_BUY);
         }
 
-        // Carro pronto: tudo instalado, bom e com os parafusos apertados
+        // Pronto: tudo instalado, bom, apertado e fechado
         int left = 0;
-        for (int i = 0; i < NP; i++) if (P[i].st != 0 || P[i].tight != P[i].nb) left++;
+        for (int i = 0; i < NP; i++) if (P[i].st != 0 || P[i].tight != P[i].nb || P[i].open) left++;
         if (left == 0 && cur >= 0) {
             money += J[cur].pay + 200 * level;
             J[cur].done = 1;
             int all = 1;
-            for (int i = 0; i < 5; i++) if (!J[i].done) all = 0;
-            if (all) for (int i = 0; i < 5; i++) J[i].done = 0; // nova rodada
+            for (int i = 0; i < NJ; i++) if (!J[i].done) all = 0;
+            if (all) for (int i = 0; i < NJ; i++) J[i].done = 0;
             cur = -1;
             msgt = 240;
             state = S_LIST;
+            sfx(SFX_BELL);
             continue;
         }
 
@@ -775,53 +1255,68 @@ int main(void) {
         room();
         flush(0);
         roomLines();
-        drawCar();
+        drawVehicle();
         drawUpgrades(level);
         flush(1);
         if (sel >= 0) {
-            Part *p = &P[sel];
-            wirebox(p->x, p->y, p->z, p->sx + 0.03f, p->sy + 0.03f, p->sz + 0.03f, COL(255, 230, 0));
+            float cx, cy, cz, hx, hy, hz;
+            partBox(sel, &cx, &cy, &cz, &hx, &hy, &hz);
+            wirebox(cx, cy, cz, hx + 0.03f, hy + 0.03f, hz + 0.03f, COL(255, 230, 0));
         }
         float bob = (moved > 0.0f) ? sinf(frame * 0.3f) * 0.012f : 0.0f;
         float ext = 0.0f;
         if (act > 0) { ext = sinf(act / 12.0f * 3.14159f) * 0.25f; act--; }
-        drawHands(bob, ext);
+        drawHands(bob, ext, tool);
         flush(1);
 
         // ---- HUD ----
         char buf[96];
-        rect(W / 2 - 8, H / 2 - 1, W / 2 + 8, H / 2 + 1, COL(255, 255, 255)); // mira
-        rect(W / 2 - 1, H / 2 - 8, W / 2 + 1, H / 2 + 8, COL(255, 255, 255));
+        rect(W / 2 - 8, H / 2 - 1, W / 2 + 8, H / 2 + 1, WHITE);
+        rect(W / 2 - 1, H / 2 - 8, W / 2 + 1, H / 2 + 8, WHITE);
+        panel(8, 6, 236, 64);
         sprintf(buf, "$ %d", money);
-        ptext(14, 12, buf, 3, COL(255, 230, 0));
+        ptext(20, 14, buf, 3, COL(255, 230, 0));
         sprintf(buf, "%s  FALTAM %d", cur >= 0 ? J[cur].name : "-", left);
-        ptext(14, 44, buf, 2, COL(255, 255, 255));
-        if (level < 3) sprintf(buf, "TRIANGULO: OFICINA NIVEL %d  $%d", level + 1, 300 * (level + 1));
-        else sprintf(buf, "OFICINA NO NIVEL MAXIMO");
-        ptext(14, 68, buf, 1, COL(120, 200, 255));
-        if (warn > 0) ctext(250, "SEM PECA - COMPRE NA LOJA (SELECT)", 2, COL(255, 90, 70));
+        ptext(20, 42, buf, 1, WHITE);
+        sprintf(buf, "OFICINA NIVEL %d", level);
+        ptext(20, 54, buf, 1, COL(120, 200, 255));
+        panel(W - 244, 6, 236, 64);
+        sprintf(buf, "CHAVE: %s", TN[tool]);
+        ptext(W - 232, 14, buf, 1, COL(255, 230, 0));
+        sprintf(buf, "RADIO: %s", radio_state() ? "LIGADO" : "DESLIGADO");
+        ptext(W - 232, 30, buf, 1, WHITE);
+        if (radio_state()) { sprintf(buf, "MUSICA %d", radio_song()); ptext(W - 232, 46, buf, 1, COL(180, 200, 255)); }
+
+        if (warn > 0) {
+            if (warnk == 1) ctext(236, "SEM PECA - COMPRE NA LOJA (SELECT)", 2, COL(255, 90, 70));
+            else if (sel >= 0) { sprintf(buf, "USE A CHAVE: %s", TN[KTOOL[P[sel].kind]]); ctext(236, buf, 2, COL(255, 90, 70)); }
+        }
         if (sel >= 0) {
             Part *p = &P[sel];
             if (p->st != 2 && p->tight < p->nb) {
-                ctext(278, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
-                ctext(300, "SEGURE QUADRADO E GIRE O ANALOGICO DIREITO", 2, COL(255, 255, 255));
-                rect(W / 2 - 102, 324, W / 2 + 102, 340, COL(60, 60, 70));
-                rect(W / 2 - 100, 326, W / 2 - 100 + (int)(200.0f * prog / 6.28318f), 338, COL(80, 230, 100));
+                ctext(262, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
+                ctext(284, "SEGURE QUADRADO E GIRE O ANALOGICO DIREITO", 1, WHITE);
+                rect(W / 2 - 102, 298, W / 2 + 102, 312, COL(12, 12, 18));
+                rect(W / 2 - 100, 300, W / 2 - 100 + (int)(200.0f * prog / PI2), 310, COL(80, 230, 100));
             }
-            ctext(350, PN[sel], 3, COL(255, 255, 255));
+            panel(120, 322, 400, 86);
+            ptext(134, 332, p->name, 2, WHITE);
             if (p->st == 2) {
-                sprintf(buf, "REMOVIDA  NO ESTOQUE: %d", inv[sel]);
-                ctext(382, buf, 2, COL(200, 200, 200));
+                sprintf(buf, "REMOVIDA  ESTOQUE: %d", inv[vtype][sel]);
+                ptext(134, 360, buf, 1, COL(200, 200, 200));
+                ptext(134, 376, "BOLINHA INSTALA   QUADRADO: PECA VELHA", 1, COL(180, 200, 255));
             } else {
                 for (int k = 0; k < p->nb; k++) {
-                    int x = W / 2 - p->nb * 14 + k * 28;
-                    rect(x, 382, x + 20, 398, k < p->tight ? COL(190, 190, 200) : COL(240, 170, 30));
+                    int x = 134 + k * 26;
+                    rect(x, 358, x + 20, 374, k < p->tight ? COL(190, 190, 200) : COL(240, 170, 30));
                 }
-                ctext(402, p->st == 1 ? "QUEBRADA" : "BOA", 2, p->st == 1 ? COL(255, 90, 70) : COL(90, 230, 110));
+                ptext(134, 382, p->st == 1 ? "QUEBRADA" : "BOA", 1, p->st == 1 ? COL(255, 90, 70) : COL(90, 230, 110));
+                sprintf(buf, "CHAVE: %s", TN[KTOOL[p->kind]]);
+                ptext(250, 382, buf, 1, COL(255, 230, 0));
+                if (openable(p->kind)) ptext(250, 362, p->open ? "ABERTO" : "FECHADO", 1, COL(180, 200, 255));
             }
         }
-        ptext(14, 410, "X AFROUXAR/TIRAR  QUADRADO PECA VELHA  BOLINHA PECA DA LOJA", 1, COL(200, 200, 210));
-        ptext(14, 422, "SELECT LOJA   START LISTA DE CARROS", 1, COL(200, 200, 210));
+        hintbar("X=AFROUXAR|Q=APERTAR|O=ABRIR/INSTALAR|L1=CHAVE|R1=CHAVE|SE=LOJA");
         endframe();
     }
     return 0;
