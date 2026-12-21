@@ -1,0 +1,9 @@
+IOP_BIN = x360pad.irx
+IOP_OBJS = x360pad.o x360imports.o
+IOP_CFLAGS += -Wall
+
+all: $(IOP_BIN)
+
+include $(PS2SDK)/Defs.make
+include $(PS2SDK)/samples/Makefile.pref
+include $(PS2SDK)/samples/Makefile.iopglobal
