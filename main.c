@@ -24,7 +24,11 @@
 #define MORT COL(200, 185, 165)
 #define HITCAR(x, z) ((x) > -1.3f && (x) < 1.3f && (z) > 3.6f && (z) < 8.4f)
 
-enum { S_TITLE, S_HELP, S_LIST, S_GAME };
+// manete de Xbox 360 com fio (driver proprio, ver x360.c e x360pad.c)
+int x360_init(void);
+int x360_read(unsigned *pad, int *lx, int *ly, int *rx, int *ry);
+
+enum { S_TITLE, S_HELP, S_LIST, S_GAME, S_SHOP };
 
 static GSGLOBAL *gs;
 static char padBuf[256] __attribute__((aligned(64)));
@@ -331,6 +335,8 @@ static Part P[] = {
 #define NP ((int)(sizeof(P) / sizeof(P[0])))
 static const char *PN[11] = {"RODA TRAS ESQ", "RODA TRAS DIR", "RODA FRENTE ESQ", "RODA FRENTE DIR", "CAPO",
                              "PORTA ESQ", "PORTA DIR", "PARACHOQUE FRENTE", "PARACHOQUE TRAS", "MOTOR", "BATERIA"};
+static int inv[11]; // pecas compradas na loja
+static int pprice(int i, int level) { return P[i].price * (10 - level) / 10; }
 
 // lista de carros para consertar
 typedef struct { const char *name; int r, g, b; int nb; int pay; int done; } Job;
@@ -512,11 +518,11 @@ static void screenTitle(int menu) {
     rect(0, 300, W, 308, COL(230, 180, 30));
     ctext(56, "OFICINA PS2", 5, COL(255, 255, 255));
     ctext(150, "CONSERTE OS CARROS DA CIDADE", 2, COL(180, 200, 255));
-    const char *it[2] = {"COMECAR", "COMO JOGAR"};
-    for (int i = 0; i < 2; i++) {
+    const char *it[3] = {"COMECAR", "LOJA DE PECAS", "COMO JOGAR"};
+    for (int i = 0; i < 3; i++) {
         u64 c = (i == menu) ? COL(255, 230, 0) : COL(255, 255, 255);
-        if (i == menu) ptext(200, 195 + i * 45, ">", 3, c);
-        ctext(195 + i * 45, it[i], 3, c);
+        if (i == menu) ptext(150, 185 + i * 40, ">", 3, c);
+        ctext(185 + i * 40, it[i], 3, c);
     }
     ctext(340, "CIMA/BAIXO ESCOLHE   X CONFIRMA", 1, COL(180, 180, 200));
     endframe();
@@ -527,10 +533,11 @@ static void screenHelp(void) {
     ctext(24, "COMO JOGAR", 4, COL(255, 230, 0));
     static const char *L[] = {
         "ANALOGICO ESQ: ANDAR", "ANALOGICO DIR: OLHAR", "MIRE NA PECA PARA SELECIONAR",
-        "X: AFROUXAR PARAFUSO / TIRAR PECA", "QUADRADO: APERTAR / COLOCAR A VELHA",
-        "BOLINHA: COMPRAR PECA NOVA", "TRIANGULO: MELHORAR A OFICINA", "START: LISTA DE CARROS",
+        "X: AFROUXAR PARAFUSO / TIRAR PECA", "QUADRADO: COLOCAR A PECA VELHA",
+        "QUADRADO + GIRAR ANALOGICO DIR: APERTAR", "BOLINHA: INSTALAR PECA DA LOJA",
+        "SELECT: LOJA DE PECAS", "TRIANGULO: MELHORAR A OFICINA", "START: LISTA DE CARROS",
         "TIRE O CAPO ANTES DO MOTOR E BATERIA"};
-    for (int i = 0; i < 9; i++) ctext(90 + i * 32, L[i], 2, COL(255, 255, 255));
+    for (int i = 0; i < 11; i++) ctext(84 + i * 27, L[i], 2, COL(255, 255, 255));
     ctext(400, "O: VOLTAR", 2, COL(180, 200, 255));
     endframe();
 }
@@ -551,7 +558,26 @@ static void screenList(int lsel, int cur, int msgt, int money, int level) {
         ptext(100, y + 28, buf, 2, COL(180, 200, 255));
         if (J[i].done) ptext(540, y + 8, "OK", 3, COL(80, 230, 100));
     }
-    ctext(404, cur >= 0 ? "X ESCOLHER   O VOLTAR AO CARRO" : "X ESCOLHER   O VOLTAR", 1, COL(180, 180, 200));
+    ctext(404, cur >= 0 ? "X ESCOLHER   SELECT LOJA   O VOLTAR AO CARRO" : "X ESCOLHER   SELECT LOJA   O VOLTAR", 1, COL(180, 180, 200));
+    endframe();
+}
+
+static void screenShop(int shsel, int money, int level) {
+    char buf[80];
+    gsKit_clear(gs, COL(20, 22, 40));
+    ctext(12, "LOJA DE PECAS", 4, COL(255, 230, 0));
+    sprintf(buf, "$ %d", money);
+    ctext(48, buf, 3, COL(120, 220, 120));
+    for (int i = 0; i < NP; i++) {
+        int y = 84 + i * 28;
+        if (i == shsel) rect(30, y - 3, 610, y + 21, COL(40, 50, 90));
+        ptext(44, y, PN[i], 2, COL(255, 255, 255));
+        sprintf(buf, "$%d", pprice(i, level));
+        ptext(380, y, buf, 2, COL(255, 230, 0));
+        sprintf(buf, "TEM: %d", inv[i]);
+        ptext(500, y, buf, 2, COL(180, 200, 255));
+    }
+    ctext(404, "X COMPRAR   O VOLTAR", 2, COL(180, 180, 200));
     endframe();
 }
 
@@ -570,6 +596,7 @@ int main(void) {
     while (padGetState(0, 0) != PAD_STATE_STABLE && padGetState(0, 0) != PAD_STATE_FINDCTP1) {}
     padSetMainMode(0, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_LOCK); // liga os analogicos
     while (padGetReqState(0, 0) == PAD_RSTAT_BUSY) {}
+    int xok = x360_init(); // carrega usbd.irx + x360pad.irx
 
     gs = gsKit_init_global();
     gs->PSM = GS_PSM_CT24;
@@ -580,8 +607,9 @@ int main(void) {
     gsKit_init_screen(gs);
     gsKit_mode_switch(gs, GS_ONESHOT);
 
-    int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0;
-    int money = 300, level = 0, act = 0;
+    int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0, shsel = 0, shopback = S_TITLE, warn = 0;
+    int money = 1000, level = 0, act = 0, haveAng = 0;
+    float lastAng = 0, prog = 0;
     unsigned prev = 0, frame = 0;
     srand(1234);
 
@@ -594,14 +622,27 @@ int main(void) {
             pr = 0xffff ^ b.btns;
             lx = b.ljoy_h; ly = b.ljoy_v; rx = b.rjoy_h; ry = b.rjoy_v;
         }
+        if (xok) { // manete de Xbox 360 por USB: soma botoes e usa os analogicos dela se mexerem
+            unsigned xp;
+            int a, b2, c, d;
+            if (x360_read(&xp, &a, &b2, &c, &d)) {
+                pr |= xp;
+                if (abs(a - 128) > 20 || abs(b2 - 128) > 20) { lx = a; ly = b2; }
+                if (abs(c - 128) > 20 || abs(d - 128) > 20) { rx = c; ry = d; }
+            }
+        }
         unsigned hit = pr & ~prev;
         prev = pr;
         prims = 0;
 
         if (state == S_TITLE) {
-            if (hit & PAD_UP)   menu = (menu + 1) % 2;
-            if (hit & PAD_DOWN) menu = (menu + 1) % 2;
-            if (hit & PAD_CROSS) state = (menu == 0) ? S_LIST : S_HELP;
+            if (hit & PAD_UP)   menu = (menu + 2) % 3;
+            if (hit & PAD_DOWN) menu = (menu + 1) % 3;
+            if (hit & PAD_CROSS) {
+                if (menu == 0) state = S_LIST;
+                else if (menu == 1) { shopback = S_TITLE; state = S_SHOP; }
+                else state = S_HELP;
+            }
             screenTitle(menu);
             continue;
         }
@@ -610,13 +651,26 @@ int main(void) {
             screenHelp();
             continue;
         }
+        if (state == S_SHOP) {
+            if (hit & PAD_UP)   shsel = (shsel + NP - 1) % NP;
+            if (hit & PAD_DOWN) shsel = (shsel + 1) % NP;
+            if ((hit & PAD_CROSS) && money >= pprice(shsel, level) && inv[shsel] < 9) {
+                money -= pprice(shsel, level);
+                inv[shsel]++;
+            }
+            if (hit & PAD_CIRCLE) state = shopback;
+            screenShop(shsel, money, level);
+            continue;
+        }
         if (state == S_LIST) {
+            if (hit & PAD_SELECT) { shopback = S_LIST; state = S_SHOP; continue; }
             if (hit & PAD_UP)   lsel = (lsel + 4) % 5;
             if (hit & PAD_DOWN) lsel = (lsel + 1) % 5;
             if ((hit & PAD_CROSS) && !J[lsel].done) {
                 startjob(lsel);
                 cur = lsel;
                 camx = 0; camz = -2; yaw = 0; pitch = 0;
+                gfx = 0; gfz = 1; gsp = 0; gcp = 1;
                 state = S_GAME;
             }
             if (hit & PAD_CIRCLE) state = (cur >= 0) ? S_GAME : S_TITLE;
@@ -628,9 +682,33 @@ int main(void) {
         // ================= JOGO =================
         if (hit & PAD_START) { state = S_LIST; continue; }
 
-        // Olhar: analogico direito (L1/R1 tambem giram)
-        yaw += ax(rx) * 0.05f + ((pr & PAD_R1) ? 0.04f : 0.0f) - ((pr & PAD_L1) ? 0.04f : 0.0f);
-        pitch -= ax(ry) * 0.04f;
+        if (hit & PAD_SELECT) { shopback = S_GAME; state = S_SHOP; continue; }
+
+        // Mira e aperto de parafuso (segure quadrado e gire o analogico direito)
+        int sel = aim();
+        int tighten = 0;
+        if (sel >= 0 && (pr & PAD_SQUARE) && P[sel].st != 2 && P[sel].tight < P[sel].nb) tighten = 1;
+        if (tighten) {
+            float sx = (rx - 128) / 128.0f, sy = (128 - ry) / 128.0f;
+            if (sqrtf(sx * sx + sy * sy) > 0.6f) {
+                float a = atan2f(sy, sx);
+                if (haveAng) {
+                    float dd = a - lastAng;
+                    while (dd > 3.14159f) dd -= 6.28318f;
+                    while (dd < -3.14159f) dd += 6.28318f;
+                    if (dd < 0) prog += -dd; // so conta o sentido horario
+                }
+                lastAng = a;
+                haveAng = 1;
+            } else haveAng = 0;
+            if (prog >= 6.28318f) { P[sel].tight++; prog = 0; haveAng = 0; act = 12; }
+        } else { prog = 0; haveAng = 0; }
+
+        // Olhar: analogico direito (parado enquanto aperta parafuso)
+        if (!tighten) {
+            yaw += ax(rx) * 0.05f + ((pr & PAD_R1) ? 0.04f : 0.0f) - ((pr & PAD_L1) ? 0.04f : 0.0f);
+            pitch -= ax(ry) * 0.04f;
+        }
         if (pitch > 1.0f) pitch = 1.0f;
         if (pitch < -1.0f) pitch = -1.0f;
         gfx = sinf(yaw); gfz = cosf(yaw);
@@ -642,6 +720,7 @@ int main(void) {
         if (pr & PAD_DOWN) fw = -1.0f;
         if (pr & PAD_RIGHT) sd = 1.0f;
         if (pr & PAD_LEFT) sd = -1.0f;
+        if (tighten) { fw = 0.0f; sd = 0.0f; }
         float ox = camx, oz = camz;
         camx += (gfx * fw + gfz * sd) * 0.08f;
         camz += (gfz * fw - gfx * sd) * 0.08f;
@@ -655,10 +734,9 @@ int main(void) {
         float moved = fabsf(camx - ox) + fabsf(camz - oz);
 
         // Interacao com a peca mirada
-        int sel = aim();
+        if (warn > 0) warn--;
         if (sel >= 0) {
             Part *p = &P[sel];
-            int price = p->price * (10 - level) / 10;
             if (hit & PAD_CROSS) { // afrouxar parafuso; sem parafusos presos, tira a peca
                 if (p->st != 2) {
                     if (p->tight > 0) p->tight--;
@@ -666,12 +744,10 @@ int main(void) {
                     act = 12;
                 }
             }
-            if (hit & PAD_SQUARE) { // apertar parafuso ou colocar a peca velha
-                if (p->st == 2) { p->st = p->old; p->tight = 0; act = 12; }
-                else if (p->tight < p->nb) { p->tight++; act = 12; }
-            }
-            if ((hit & PAD_CIRCLE) && p->st == 2 && money >= price) { // comprar peca nova
-                money -= price; p->st = 0; p->tight = 0; act = 12;
+            if ((hit & PAD_SQUARE) && p->st == 2) { p->st = p->old; p->tight = 0; act = 12; } // peca velha de volta
+            if ((hit & PAD_CIRCLE) && p->st == 2) { // instalar peca comprada na loja
+                if (inv[sel] > 0) { inv[sel]--; p->st = 0; p->tight = 0; act = 12; }
+                else warn = 120;
             }
         }
         if ((hit & PAD_TRIANGLE) && level < 3 && money >= 300 * (level + 1)) {
@@ -723,11 +799,18 @@ int main(void) {
         if (level < 3) sprintf(buf, "TRIANGULO: OFICINA NIVEL %d  $%d", level + 1, 300 * (level + 1));
         else sprintf(buf, "OFICINA NO NIVEL MAXIMO");
         ptext(14, 68, buf, 1, COL(120, 200, 255));
+        if (warn > 0) ctext(250, "SEM PECA - COMPRE NA LOJA (SELECT)", 2, COL(255, 90, 70));
         if (sel >= 0) {
             Part *p = &P[sel];
+            if (p->st != 2 && p->tight < p->nb) {
+                ctext(278, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
+                ctext(300, "SEGURE QUADRADO E GIRE O ANALOGICO DIREITO", 2, COL(255, 255, 255));
+                rect(W / 2 - 102, 324, W / 2 + 102, 340, COL(60, 60, 70));
+                rect(W / 2 - 100, 326, W / 2 - 100 + (int)(200.0f * prog / 6.28318f), 338, COL(80, 230, 100));
+            }
             ctext(350, PN[sel], 3, COL(255, 255, 255));
             if (p->st == 2) {
-                sprintf(buf, "REMOVIDA  NOVA: $%d", p->price * (10 - level) / 10);
+                sprintf(buf, "REMOVIDA  NO ESTOQUE: %d", inv[sel]);
                 ctext(382, buf, 2, COL(200, 200, 200));
             } else {
                 for (int k = 0; k < p->nb; k++) {
@@ -737,8 +820,8 @@ int main(void) {
                 ctext(402, p->st == 1 ? "QUEBRADA" : "BOA", 2, p->st == 1 ? COL(255, 90, 70) : COL(90, 230, 110));
             }
         }
-        ptext(14, 410, "X AFROUXAR/TIRAR  QUADRADO APERTAR/COLOCAR", 1, COL(200, 200, 210));
-        ptext(14, 422, "BOLINHA COMPRAR   START LISTA DE CARROS", 1, COL(200, 200, 210));
+        ptext(14, 410, "X AFROUXAR/TIRAR  QUADRADO PECA VELHA  BOLINHA PECA DA LOJA", 1, COL(200, 200, 210));
+        ptext(14, 422, "SELECT LOJA   START LISTA DE CARROS", 1, COL(200, 200, 210));
         endframe();
     }
     return 0;
