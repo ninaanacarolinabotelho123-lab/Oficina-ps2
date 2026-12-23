@@ -61,11 +61,18 @@ static float yoff = 0, liftY = 0, liftTarget = 0;
 static int CR = 60, CG = 90, CB = 200;
 
 // ================= Primitivas =================
+static int zon = -1, zlines = 1;
+static void zset(int on) { // liga/desliga o teste de profundidade (desligado para interface 2D)
+    if (on == zon) return;
+    gsKit_set_test(gs, on ? GS_ZTEST_ON : GS_ZTEST_OFF);
+    zon = on;
+}
 static void tick(void) {
     if (++prims >= 250) { gsKit_queue_exec(gs); prims = 0; }
 }
-static void rect(int x1, int y1, int x2, int y2, u64 c) { gsKit_prim_sprite(gs, x1, y1, x2, y2, 1, c); tick(); }
-static void tri2(int x1, int y1, int x2, int y2, int x3, int y3, u64 c) { gsKit_prim_triangle(gs, x1, y1, x2, y2, x3, y3, 1, c); tick(); }
+static void rect(int x1, int y1, int x2, int y2, u64 c) { zset(0); gsKit_prim_sprite(gs, x1, y1, x2, y2, 1, c); tick(); }
+static void clear3d(u64 c) { zset(0); gsKit_prim_sprite(gs, 0, 0, W, H, 0, c); tick(); } // limpa cor e profundidade
+static void tri2(int x1, int y1, int x2, int y2, int x3, int y3, u64 c) { zset(0); gsKit_prim_triangle(gs, x1, y1, x2, y2, x3, y3, 1, c); tick(); }
 
 // ================= Fonte 5x7 =================
 static const char FCH[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:-./>+!$?, ";
@@ -134,7 +141,7 @@ static void tr(float x, float y, float z, float *s, float *u, float *d) {
 
 // ================= Faces preenchidas =================
 static int outl = 0;
-typedef struct { float x[10], y[10]; int n; float d; u64 c; int ol; u64 oc; } Face;
+typedef struct { float x[10], y[10]; int z[10]; int n; float d; u64 c; int ol; u64 oc; } Face;
 static Face F[MAXF];
 static Face *ord[MAXF];
 static int nf = 0;
@@ -185,11 +192,16 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
     m = clipp(t2, m, t1, 0, -1, GB, 0); if (m < 3) return;
     if (m > 10) m = 10;
     Face *f = &F[nf++];
-    float dsum = 0;
+    float dsum = 0, dmin = 1e9f, dmax = 0;
     for (int i = 0; i < m; i++) {
         f->x[i] = W / 2 + t1[i][0] / t1[i][2] * FOC;
         f->y[i] = H / 2 - t1[i][1] / t1[i][2] * FOC;
+        int iz = (int)(2000000.0f / t1[i][2]); // 1/d e linear na tela: serve de profundidade
+        if (iz > 16000000) iz = 16000000;
+        f->z[i] = iz;
         dsum += t1[i][2];
+        if (t1[i][2] < dmin) dmin = t1[i][2];
+        if (t1[i][2] > dmax) dmax = t1[i][2];
     }
     f->n = m;
     f->d = dsum / m;
@@ -197,7 +209,7 @@ static void poly(float v[][3], int r, int g, int b, const float nn[3], int cull,
     if (R < 0) R = 0; if (G < 0) G = 0; if (B < 0) B = 0;
     if (R > 255) R = 255; if (G > 255) G = 255; if (B > 255) B = 255;
     f->c = COL(R, G, B);
-    f->ol = outl;
+    f->ol = outl && (dmax < dmin * 1.3f); // contorno so em faces de pouca profundidade
     f->oc = COL(R * 5 / 10, G * 5 / 10, B * 5 / 10);
 }
 
@@ -207,18 +219,19 @@ static int cmp(const void *a, const void *b) {
 }
 
 static void flush(int sort) {
-    for (int i = 0; i < nf; i++) ord[i] = &F[i];
-    if (sort) qsort(ord, nf, sizeof(Face *), cmp);
+    (void)sort; // com z-buffer nao precisa ordenar as faces
+    zset(1);
     for (int i = 0; i < nf; i++) {
-        Face *f = ord[i];
+        Face *f = &F[i];
         for (int k = 1; k + 1 < f->n; k++) {
-            gsKit_prim_triangle(gs, f->x[0], f->y[0], f->x[k], f->y[k], f->x[k + 1], f->y[k + 1], 1, f->c);
+            gsKit_prim_triangle_3d(gs, f->x[0], f->y[0], f->z[0], f->x[k], f->y[k], f->z[k],
+                                   f->x[k + 1], f->y[k + 1], f->z[k + 1], f->c);
             tick();
         }
         if (f->ol)
             for (int k = 0; k < f->n; k++) {
                 int k2 = (k + 1) % f->n;
-                gsKit_prim_line(gs, f->x[k], f->y[k], f->x[k2], f->y[k2], 1, f->oc);
+                gsKit_prim_line(gs, f->x[k], f->y[k], f->x[k2], f->y[k2], (f->z[k] + f->z[k2]) / 2 + 400, f->oc);
                 tick();
             }
     }
@@ -303,6 +316,31 @@ static void sbox(float cx, float cy, float cz, float hx, float hy, float hz, int
 #define RB(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.5f)
 #define RR(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.8f)
 
+// caixa orientada: L[0], L[1], L[2] sao os semi-eixos (ja multiplicados pelo tamanho)
+static void obox(float cx, float cy, float cz, const float L[3][3], int r, int g, int b) {
+    static const int q[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (int a = 0; a < 3; a++)
+        for (int s = -1; s <= 1; s += 2) {
+            int u = (a + 1) % 3, w = (a + 2) % 3;
+            float v[4][3];
+            for (int i = 0; i < 4; i++) {
+                v[i][0] = cx + s * L[a][0] + q[i][0] * L[u][0] + q[i][1] * L[w][0];
+                v[i][1] = cy + s * L[a][1] + q[i][0] * L[u][1] + q[i][1] * L[w][1];
+                v[i][2] = cz + s * L[a][2] + q[i][0] * L[u][2] + q[i][1] * L[w][2];
+            }
+            polyO(v, r, g, b, cx, cy, cz);
+        }
+}
+
+#define LID_ANGLE 1.05f /* cerca de 60 graus */
+// tampa aberta: gira em torno da dobradica (px,py,pz); hg = lado da dobradica em z
+static void openLid(float px, float py, float pz, float hx, float hy, float hl, float hg, int r, int g, int b) {
+    float ca = cosf(LID_ANGLE), sa = sinf(LID_ANGLE);
+    float U[3] = {0, sa, -hg * ca}, Wv[3] = {0, ca, hg * sa};
+    float L[3][3] = {{hx, 0, 0}, {Wv[0] * hy, Wv[1] * hy, Wv[2] * hy}, {U[0] * hl, U[1] * hl, U[2] * hl}};
+    obox(px, py + U[1] * hl, pz + U[2] * hl, L, r, g, b);
+}
+
 static void line3(float ax, float ay, float az, float bx, float by, float bz, u64 c) {
     float p[2][3];
     tr(ax, ay, az, &p[0][0], &p[0][1], &p[0][2]);
@@ -315,8 +353,11 @@ static void line3(float ax, float ay, float az, float bx, float by, float bz, u6
         if (d0 < 0) { float t = d0 / (d0 - d1); for (int j = 0; j < 3; j++) p[0][j] += (p[1][j] - p[0][j]) * t; }
         else if (d1 < 0) { float t = d1 / (d1 - d0); for (int j = 0; j < 3; j++) p[1][j] += (p[0][j] - p[1][j]) * t; }
     }
+    zset(zlines);
+    int iz = (int)(2000000.0f / (0.5f * (p[0][2] + p[1][2]))) + 300;
+    if (iz > 16000000) iz = 16000000;
     gsKit_prim_line(gs, W / 2 + p[0][0] / p[0][2] * FOC, H / 2 - p[0][1] / p[0][2] * FOC,
-                        W / 2 + p[1][0] / p[1][2] * FOC, H / 2 - p[1][1] / p[1][2] * FOC, 1, c);
+                        W / 2 + p[1][0] / p[1][2] * FOC, H / 2 - p[1][1] / p[1][2] * FOC, iz, c);
     tick();
 }
 
@@ -334,12 +375,24 @@ static void wirebox(float cx, float cy, float cz, float hx, float hy, float hz, 
 
 // ================= Oficina (sala) =================
 static void wall(float x0, float z0, float x1, float z1) {
+    float dx = x1 - x0, dz = z1 - z0;
+    float ln = sqrtf(dx * dx + dz * dz);
+    float nx = -dz / ln, nz = dx / ln; // normal da parede, apontando para dentro da sala
+    float mx = (x0 + x1) * 0.5f, mz = (z0 + z1) * 0.5f;
+    if (nx * (0.0f - mx) + nz * (6.0f - mz) < 0) { nx = -nx; nz = -nz; }
     for (int k = 0; k < 10; k++) {
         float y0 = k * 0.4f, y1 = y0 + 0.4f;
         int sh = (k & 1) ? -12 : 0;
         quad(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0, 150 + sh, 70 + sh / 2, 50 + sh / 2);
     }
-    quad(x0, 0, z0, x1, 0, z1, x1, 0.25f, z1, x0, 0.25f, z0, 50, 50, 56);
+    float o = 0.02f; // argamassa e rodape um pouco a frente da parede
+    for (int k = 1; k <= 10; k++) {
+        float y = k * 0.4f;
+        quad(x0 + nx * o, y - 0.012f, z0 + nz * o, x1 + nx * o, y - 0.012f, z1 + nz * o,
+             x1 + nx * o, y + 0.012f, z1 + nz * o, x0 + nx * o, y + 0.012f, z0 + nz * o, 200, 185, 165);
+    }
+    quad(x0 + nx * 0.03f, 0, z0 + nz * 0.03f, x1 + nx * 0.03f, 0, z1 + nz * 0.03f,
+         x1 + nx * 0.03f, 0.25f, z1 + nz * 0.03f, x0 + nx * 0.03f, 0.25f, z0 + nz * 0.03f, 50, 50, 56);
 }
 
 static void room(void) {
@@ -349,7 +402,11 @@ static void room(void) {
             int v = ((i + j) & 1) ? 100 : 114;
             quad(x0, 0, z0, x0 + 2, 0, z0, x0 + 2, 0, z0 + 2, x0, 0, z0 + 2, v, v, v + 6);
         }
-    quad(-2.0f, 0.01f, 1.4f, 2.0f, 0.01f, 1.4f, 2.0f, 0.01f, 10.6f, -2.0f, 0.01f, 10.6f, 62, 62, 70);
+    quad(-2.0f, 0.02f, 1.4f, 2.0f, 0.02f, 1.4f, 2.0f, 0.02f, 10.6f, -2.0f, 0.02f, 10.6f, 62, 62, 70);
+    quad(-2.0f, 0.03f, 1.4f, 2.0f, 0.03f, 1.4f, 2.0f, 0.03f, 1.48f, -2.0f, 0.03f, 1.48f, 230, 190, 30);   // faixa amarela da vaga
+    quad(-2.0f, 0.03f, 10.52f, 2.0f, 0.03f, 10.52f, 2.0f, 0.03f, 10.6f, -2.0f, 0.03f, 10.6f, 230, 190, 30);
+    quad(-2.0f, 0.03f, 1.4f, -1.92f, 0.03f, 1.4f, -1.92f, 0.03f, 10.6f, -2.0f, 0.03f, 10.6f, 230, 190, 30);
+    quad(1.92f, 0.03f, 1.4f, 2.0f, 0.03f, 1.4f, 2.0f, 0.03f, 10.6f, 1.92f, 0.03f, 10.6f, 230, 190, 30);
     quad(-8, 4, -4, 8, 4, -4, 8, 4, 12, -8, 4, 12, 70, 70, 80);
     wall(-8, 12, 8, 12);
     wall(-8, -4, -8, 12);
@@ -364,6 +421,9 @@ static void room(void) {
         float x0 = -2.1f + i * 1.1f;
         quad(x0, 2.45f, 11.96f, x0 + 0.9f, 2.45f, 11.96f, x0 + 0.9f, 2.95f, 11.96f, x0, 2.95f, 11.96f, 40, 60, 90);
     }
+    quad(-2.6f, 0, 11.965f, -2.5f, 0, 11.965f, -2.5f, 3.3f, 11.965f, -2.6f, 3.3f, 11.965f, 60, 60, 70); // moldura do portao
+    quad(2.5f, 0, 11.965f, 2.6f, 0, 11.965f, 2.6f, 3.3f, 11.965f, 2.5f, 3.3f, 11.965f, 60, 60, 70);
+    quad(-2.6f, 3.2f, 11.965f, 2.6f, 3.2f, 11.965f, 2.6f, 3.3f, 11.965f, -2.6f, 3.3f, 11.965f, 60, 60, 70);
 }
 
 static void bricks(float x0, float z0, float x1, float z1, int door) {
@@ -371,10 +431,6 @@ static void bricks(float x0, float z0, float x1, float z1, int door) {
     float dx = (x1 - x0) / len, dz = (z1 - z0) / len;
     for (int k = 1; k <= 10; k++) {
         float y = k * 0.4f;
-        if (door && y < 3.2f) {
-            line3(x0, y, z0, -2.5f, y, z0, MORT);
-            line3(2.5f, y, z0, x1, y, z1, MORT);
-        } else line3(x0, y, z0, x1, y, z1, MORT);
         for (float t = (k % 2) * 0.5f; t < len; t += 1.0f) {
             float x = x0 + dx * t, z = z0 + dz * t;
             if (door && y - 0.4f < 3.2f && fabsf(x) < 2.5f) continue;
@@ -388,15 +444,6 @@ static void roomLines(void) {
     bricks(-8, -3.99f, 8, -3.99f, 0);
     bricks(-7.99f, -4, -7.99f, 12, 0);
     bricks(7.99f, -4, 7.99f, 12, 0);
-    u64 y = COL(230, 190, 30);
-    line3(-2.0f, 0.02f, 1.4f, 2.0f, 0.02f, 1.4f, y);
-    line3(-2.0f, 0.02f, 10.6f, 2.0f, 0.02f, 10.6f, y);
-    line3(-2.0f, 0.02f, 1.4f, -2.0f, 0.02f, 10.6f, y);
-    line3( 2.0f, 0.02f, 1.4f,  2.0f, 0.02f, 10.6f, y);
-    for (int k = 1; k <= 3; k++) line3(-2.5f, k * 0.8f, 11.96f, 2.5f, k * 0.8f, 11.96f, COL(120, 120, 130));
-    line3(-2.5f, 0, 11.96f, -2.5f, 3.2f, 11.96f, COL(60, 60, 70));
-    line3( 2.5f, 0, 11.96f,  2.5f, 3.2f, 11.96f, COL(60, 60, 70));
-    line3(-2.5f, 3.2f, 11.96f, 2.5f, 3.2f, 11.96f, COL(60, 60, 70));
 }
 
 static void drawUpgrades(int level) {
@@ -613,7 +660,11 @@ static void partBox(int i, float *cx, float *cy, float *cz, float *hx, float *hy
         int flat = (p->kind == K_HOOD) || (p->kind == K_TRUNK && p->sy <= p->sx && p->sy <= p->sz);
         if (flat) {
             float hg = (p->hinge < 0) ? -1.0f : 1.0f;
-            *cz = p->z + hg * p->sz; *cy = p->y + p->sz; *hy = p->sz; *hz = p->sy;
+            float ca = cosf(LID_ANGLE), sa = sinf(LID_ANGLE);
+            *cz = p->z + hg * p->sz - hg * ca * p->sz;
+            *cy = p->y + sa * p->sz;
+            *hy = sa * p->sz + p->sy * ca;
+            *hz = ca * p->sz + p->sy * sa;
         } else if (p->kind == K_DOOR) {
             *cx = p->x + sgn * p->sz; *cz = p->z + p->sz; *hx = p->sz; *hz = 0.04f;
         } else if (p->kind == K_TRUNK) {
@@ -679,7 +730,7 @@ static void drawBolts(int i, float cx, float cy, float cz, float hx, float hy, f
         case K_WHEEL: x = cx + sgn * (hx + 0.03f + o); y = cy + ((k & 1) ? r : -r); z = cz + ((k & 2) ? r : -r); break;
         case K_HOOD: case K_TRUNK:
             if (flat && !p->open) { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy + hy + o; z = cz + ((p->hinge < 0) ? -hz * 0.8f : hz * 0.8f); }
-            else if (flat) { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy - hy * 0.9f; z = cz + hz + o; }
+            else if (flat) { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = p->y + o; z = p->z + ((p->hinge < 0) ? -p->sz : p->sz); }
             else { x = cx + (k ? hx * 0.75f : -hx * 0.75f); y = cy; z = cz - (hz + 0.02f + o); }
             break;
         case K_DOOR:
@@ -711,7 +762,9 @@ static void drawPart(int i) {
         wheelRound(cx, cy, cz, hx, hy, sgn, bad);
         break;
     case K_HOOD:
-        SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
+        if (p->open) openLid(cx, p->y, p->z + ((p->hinge < 0) ? -p->sz : p->sz), p->sx, p->sy, p->sz, (p->hinge < 0) ? -1.0f : 1.0f,
+                             bad ? 170 : CR, bad ? 50 : CG, bad ? 40 : CB);
+        else SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
         if (!p->open) {
             BP(cx - hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
             BP(cx + hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
@@ -725,7 +778,10 @@ static void drawPart(int i) {
         }
         break;
     case K_TRUNK:
-        SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
+        if (p->open && p->sy <= p->sx && p->sy <= p->sz)
+            openLid(cx, p->y, p->z + ((p->hinge < 0) ? -p->sz : p->sz), p->sx, p->sy, p->sz, (p->hinge < 0) ? -1.0f : 1.0f,
+                    bad ? 170 : CR, bad ? 50 : CG, bad ? 40 : CB);
+        else SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
         break;
     case K_BUMPER:
         SBP(cx, cy, cz, hx, hy, hz, 110, 110, 120, 0.7f);
@@ -872,8 +928,8 @@ static void drawBody(void) {
 
 static void drawShadow(void) {
     if (NP == 0) return;
-    quad(VX0 + 0.25f, 0.015f, VZ0 + 0.1f, VX1 - 0.25f, 0.015f, VZ0 + 0.1f,
-         VX1 - 0.25f, 0.015f, VZ1 - 0.1f, VX0 + 0.25f, 0.015f, VZ1 - 0.1f, 40, 40, 48);
+    quad(VX0 + 0.25f, 0.045f, VZ0 + 0.1f, VX1 - 0.25f, 0.045f, VZ0 + 0.1f,
+         VX1 - 0.25f, 0.045f, VZ1 - 0.1f, VX0 + 0.25f, 0.045f, VZ1 - 0.1f, 40, 40, 48);
 }
 
 static void drawVehicleAt(float lift) {
@@ -986,8 +1042,9 @@ static int aim(void) {
         if (d < 0.3f || d > 5.5f) continue;
         float sx = s / d * FOC, sy = u / d * FOC;
         float r = fmaxf(hx, fmaxf(hy, hz)) / d * FOC;
-        float sc = sqrtf(sx * sx + sy * sy) - r;
-        if (sc < bs) { bs = sc; best = i; }
+        float dist = sqrtf(sx * sx + sy * sy);
+        float sc = dist - 0.35f * r - (P[i].cover >= 0 ? 30.0f : 0.0f); // pecas dentro do capo tem prioridade
+        if (dist < r + 20.0f && sc < bs) { bs = sc; best = i; }
     }
     return best;
 }
@@ -1234,7 +1291,7 @@ static void orbitCam(float a, float rad, float yawoff, float pit) {
 
 static void scenePreview(unsigned frame) {
     orbitCam(frame * 0.012f, (VZ1 - VZ0) * 0.55f + 3.5f, -0.42f, -0.22f);
-    gsKit_clear(gs, COL(25, 28, 45));
+    clear3d(COL(25, 28, 45));
     room();
     drawShadow();
     flush(0);
@@ -1247,7 +1304,7 @@ static void screenTitle(int menu, unsigned frame) {
     int t = (int)((frame / 480) % NV);
     if (t != titleType) { titleType = t; showVehicle(t, VCOL[t][0], VCOL[t][1], VCOL[t][2]); }
     orbitCam(frame * 0.012f, (VZ1 - VZ0) * 0.55f + 3.5f, -0.42f, -0.12f);
-    gsKit_clear(gs, COL(25, 28, 45));
+    clear3d(COL(25, 28, 45));
     room();
     drawShadow();
     flush(0);
@@ -1322,7 +1379,7 @@ static void screenListOld(int lsel, int cur, int msgt, int money, int level) {
 static void screenTalk(int job, int talkT, unsigned frame) {
     Job *j = &J[job];
     orbitCam(0.55f + sinf(frame * 0.01f) * 0.15f, (VZ1 - VZ0) * 0.55f + 3.5f, 0.0f, -0.28f);
-    gsKit_clear(gs, COL(25, 28, 45));
+    clear3d(COL(25, 28, 45));
     room();
     drawShadow();
     flush(0);
@@ -1610,7 +1667,8 @@ int main(void) {
 
     gs = gsKit_init_global();
     gs->PSM = GS_PSM_CT24;
-    gs->ZBuffering = GS_SETTING_OFF;
+    gs->ZBuffering = GS_SETTING_ON;
+    gs->PSMZ = GS_PSMZ_24;
     gs->DoubleBuffering = GS_SETTING_ON;
     dmaKit_init(D_CTRL_RELE_OFF, D_CTRL_MFD_OFF, D_CTRL_STS_UNSPEC, D_CTRL_STD_OFF, D_CTRL_RCYC_8, 1 << DMA_CHANNEL_GIF);
     dmaKit_chan_init(DMA_CHANNEL_GIF);
@@ -1651,6 +1709,7 @@ int main(void) {
         prev = pr;
         unsigned mh = menuNav(pr, lx, ly); // cima/baixo/esq/dir do menu (direcional ou analogico)
         prims = 0;
+        zon = -1; // forca reenviar o estado de profundidade a cada quadro
         if (hit & PAD_R3) radio_toggle();
         if (hit & PAD_L3) radio_next();
 
@@ -1962,7 +2021,7 @@ int main(void) {
         }
 
         // ---- Desenho 3D ----
-        gsKit_clear(gs, COL(30, 30, 45));
+        clear3d(COL(30, 30, 45));
         room();
         drawShadow();
         flush(0);
@@ -1972,6 +2031,7 @@ int main(void) {
         drawLift(liftY);
         drawRadio(frame);
         flush(1);
+        zlines = 0;
         if (sel >= 0) {
             float cx, cy, cz, hx, hy, hz;
             partBox(sel, &cx, &cy, &cz, &hx, &hy, &hz);
@@ -1981,6 +2041,7 @@ int main(void) {
         }
         if (radioAim) wirebox(RDX, RDY, RDZ, 0.2f, 0.25f, 0.5f, COL(255, 230, 0));
         if (liftAim) wirebox(LCX, LCY, LCZ, 0.2f, 0.3f, 0.2f, COL(255, 230, 0));
+        zlines = 1;
         float bob = (moved > 0.0f) ? sinf(frame * 0.3f) * 0.012f : 0.0f;
         float ext = 0.0f;
         if (act > 0) { ext = sinf(act / 12.0f * 3.14159f) * 0.25f; act--; }
