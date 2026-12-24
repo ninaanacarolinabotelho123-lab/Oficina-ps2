@@ -1,7 +1,7 @@
 GSKIT ?= $(PS2DEV)/gsKit
 
 EE_BIN = oficina.elf
-EE_OBJS = main.o x360.o audio.o usbd_irx.o x360pad_irx.o audsrv_irx.o
+EE_OBJS = main.o x360.o audio.o save.o usbd_irx.o x360pad_irx.o audsrv_irx.o
 EE_INCS += -I$(GSKIT)/include
 EE_LDFLAGS += -L$(GSKIT)/lib
 EE_LIBS = -lgskit -ldmakit -lpad -laudsrv -lm -lc -lkernel

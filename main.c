@@ -27,6 +27,8 @@ int radio_song(void);
 int audio_status(void);
 enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP, SFX_LIFT, SFX_STEP };
 
+#include "save.h"
+
 #define W 640
 #define H 448
 #define FOC 320.0f
@@ -1704,7 +1706,16 @@ static void genJob(Job *j) {
 static void markDone(int c) { genJob(&J[c]); }
 
 // ================= Interface =================
+static int savet = 0, saveok = 0; // aviso de salvamento
+static void panel(int x, int y, int w, int h);
 static void endframe(void) {
+    if (savet > 0) {
+        savet--;
+        const char *m = saveok ? "JOGO SALVO" : "ERRO AO SALVAR - VEJA O MEMORY CARD";
+        int w = (int)strlen(m) * 12;
+        panel((W - w) / 2 - 10, 76, w + 20, 28);
+        ptext((W - w) / 2, 83, m, 2, saveok ? COL(90, 230, 110) : COL(255, 90, 70));
+    }
     audio_update();
     gsKit_queue_exec(gs);
     prims = 0;
@@ -2146,10 +2157,73 @@ static unsigned menuNav(unsigned pr, int lx, int ly) {
     return h;
 }
 
+// ================= Salvamento =================
+typedef struct {
+    int money, level, cur, own, tool;
+    unsigned seed;
+    int inv[NV][MAXP];
+    Job job[NJ];              // os ponteiros de texto sao refeitos ao carregar
+    char who[NJ][32], l1[NJ][96], l2[NJ][96];
+    Owned garage[3];
+    Offer offer[NOFF];
+    int np, type, r, g, b;    // veiculo que esta na bancada
+    Part bench[MAXP];
+} Save;
+static Save sv;
+
+static void gameSave(int money, int level, int cur, int tool) {
+    saveOwned();
+    memset(&sv, 0, sizeof(sv));
+    sv.money = money; sv.level = level; sv.cur = cur; sv.own = own; sv.tool = tool;
+    sv.seed = (unsigned)rand();
+    memcpy(sv.inv, inv, sizeof(inv));
+    memcpy(sv.job, J, sizeof(J));
+    for (int i = 0; i < NJ; i++) {
+        sv.job[i].who = sv.job[i].l1 = sv.job[i].l2 = NULL;
+        strncpy(sv.who[i], J[i].who, 31);
+        strncpy(sv.l1[i], J[i].l1, 95);
+        strncpy(sv.l2[i], J[i].l2, 95);
+    }
+    memcpy(sv.garage, G, sizeof(G));
+    memcpy(sv.offer, D, sizeof(D));
+    if (cur >= 0 || own >= 0) { // nos menus, o carro da bancada fica guardado em SV*
+        sv.np = pushed ? SVN : NP;
+        sv.type = pushed ? SVT : vtype;
+        sv.r = pushed ? SVC[0] : CR; sv.g = pushed ? SVC[1] : CG; sv.b = pushed ? SVC[2] : CB;
+        memcpy(sv.bench, pushed ? SVP : P, sizeof(Part) * sv.np);
+    }
+    saveok = save_write(&sv, sizeof(sv));
+    savet = 120;
+}
+
+static int gameLoad(int *money, int *level, int *cur, int *tool) {
+    if (!save_read(&sv, sizeof(sv))) return 0;
+    *money = sv.money; *level = sv.level; *cur = sv.cur; *tool = sv.tool;
+    memcpy(inv, sv.inv, sizeof(inv));
+    memcpy(J, sv.job, sizeof(J));
+    // copia os textos para fora de sv, que e reescrito a cada salvamento
+    static char who[NJ][32], l1[NJ][96], l2[NJ][96];
+    memcpy(who, sv.who, sizeof(who)); memcpy(l1, sv.l1, sizeof(l1)); memcpy(l2, sv.l2, sizeof(l2));
+    for (int i = 0; i < NJ; i++) { J[i].who = who[i]; J[i].l1 = l1[i]; J[i].l2 = l2[i]; }
+    memcpy(G, sv.garage, sizeof(G));
+    memcpy(D, sv.offer, sizeof(D));
+    own = sv.own;
+    srand(sv.seed);
+    if (sv.cur >= 0 || sv.own >= 0) {
+        buildVehicle(sv.type);
+        CR = sv.r; CG = sv.g; CB = sv.b;
+        memcpy(P, sv.bench, sizeof(Part) * sv.np);
+        NP = sv.np;
+    }
+    return 1;
+}
+
 int main(void) {
     SifInitRpc(0);
     SifLoadModule("rom0:SIO2MAN", 0, NULL);
     SifLoadModule("rom0:PADMAN", 0, NULL);
+    SifLoadModule("rom0:MCMAN", 0, NULL);
+    SifLoadModule("rom0:MCSERV", 0, NULL);
     padInit(0);
     padPortOpen(0, 0, padBuf);
     {
@@ -2190,8 +2264,22 @@ int main(void) {
     resetParts();
     dealerRefresh();
 
+    int want = 0; // 1 = salvar no proximo quadro
+    if (gameLoad(&money, &level, &cur, &tool)) {
+        seeded = 1;
+        if (cur >= 0 || own >= 0) { state = S_GAME; setcam(); } // volta direto ao servico
+    }
+    int oldstate = state;
+
     for (;;) {
         frame++;
+        // salva ao pausar, voltar ao menu ou sair da loja/garagem/revenda
+        if (state != oldstate) {
+            if (state == S_PAUSE || state == S_TITLE || oldstate == S_SHOP || oldstate == S_DEALER || oldstate == S_GARAGE) want = 1;
+            oldstate = state;
+        }
+        if (want && seeded) gameSave(money, level, cur, tool);
+        want = 0;
         struct padButtonStatus b;
         unsigned pr = 0;
         int lx = 128, ly = 128, rx = 128, ry = 128;
@@ -2300,6 +2388,7 @@ int main(void) {
                     buildInto(g->parts, &g->np, o->type, 0);
                     for (int k = 0; k < g->np; k++) if (o->brk[k]) g->parts[k].st = 1;
                     genOffer(o);
+                    want = 1;
                     lastPrev = -1;
                     dmsg = 3; dmt = 150;
                     sfx(SFX_BUY);
@@ -2329,6 +2418,7 @@ int main(void) {
                 Owned *g = &G[gsel];
                 money += priceFor(g->value, issuesOf(g->parts, g->np));
                 g->used = 0;
+                want = 1;
                 if (own == gsel) { own = -1; SVN = 0; }
                 lastPrev = -1;
                 dmsg = 4; dmt = 150;
@@ -2370,6 +2460,7 @@ int main(void) {
             if (hit & PAD_CROSS) {
                 money += pay;
                 markDone(cur);
+                want = 1;
                 pamt = pay; pmt = 240;
                 clearVehicle();
                 cur = -1;
@@ -2512,6 +2603,7 @@ int main(void) {
         if ((hit & PAD_TRIANGLE) && level < 3 && money >= 300 * (level + 1)) {
             money -= 300 * (level + 1);
             level++;
+            want = 1;
             sfx(SFX_BUY);
         }
 
@@ -2529,6 +2621,7 @@ int main(void) {
             pay += 200 * level;
             money += pay;
             markDone(cur);
+            want = 1;
             pamt = pay; pmt = 240;
             clearVehicle();
             cur = -1;
