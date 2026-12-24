@@ -24,7 +24,8 @@ void radio_toggle(void);
 void radio_next(void);
 int radio_state(void);
 int radio_song(void);
-enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP };
+int audio_status(void);
+enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP, SFX_LIFT, SFX_STEP };
 
 #define W 640
 #define H 448
@@ -33,7 +34,7 @@ enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ER
 #define EYE 1.6f
 #define GA 2.25f
 #define GB 1.95f
-#define MAXF 2200
+#define MAXF 3200
 #define COL(r, g, b) GS_SETREG_RGBAQ((r), (g), (b), 0x80, 0x00)
 #define MORT COL(200, 185, 165)
 #define WHITE COL(255, 255, 255)
@@ -41,12 +42,13 @@ enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ER
 
 enum { S_TITLE, S_TUTO, S_LIST, S_TALK, S_GAME, S_SHOP, S_TEST, S_PAUSE, S_DELIVER, S_DEALER, S_GARAGE };
 enum { V_CAR, V_FUSCA, V_PICKUP, V_BUS, V_TRUCK, V_MOTO, NV };
-enum { K_WHEEL, K_HOOD, K_DOOR, K_TRUNK, K_BUMPER, K_ENGINE, K_BATT, K_SUSP, K_EXH, K_RAD, K_LIGHT, NK };
+enum { K_WHEEL, K_HOOD, K_DOOR, K_TRUNK, K_BUMPER, K_ENGINE, K_BATT, K_SUSP, K_EXH, K_RAD, K_LIGHT,
+       K_TAILL, K_MIRR, K_ALT, K_AIRF, K_BRAKE, K_TANK, K_GEAR, NK };
 
 static const char *VN[NV] = {"CARRO", "FUSCA", "CAMINHONETE", "ONIBUS", "CAMINHAO", "MOTO"};
-static const int KBASE[NK] = {120, 200, 150, 160, 100, 500, 80, 140, 130, 170, 90};
-static const int KBOLTS[NK] = {4, 2, 2, 2, 2, 4, 2, 2, 2, 2, 2};
-static const int KTOOL[NK] = {1, 0, 0, 0, 0, 2, 2, 3, 3, 0, 0};
+static const int KBASE[NK] = {120, 200, 150, 160, 100, 500, 80, 140, 130, 170, 90, 90, 70, 220, 60, 130, 180, 400};
+static const int KBOLTS[NK] = {4, 2, 2, 2, 2, 4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4};
+static const int KTOOL[NK] = {1, 0, 0, 0, 0, 2, 2, 3, 3, 0, 0, 0, 0, 2, 0, 3, 3, 2};
 static const char *TN[4] = {"PHILIPS", "CHAVE DE RODA", "CATRACA", "CHAVE DE BOCA"};
 static const float VMUL[NV] = {1.0f, 0.8f, 1.3f, 2.0f, 2.2f, 0.6f};
 static const int VCOL[NV][3] = {{60, 170, 90}, {110, 160, 220}, {230, 230, 235}, {240, 190, 40}, {60, 90, 200}, {200, 50, 45}};
@@ -313,8 +315,8 @@ static void sbox(float cx, float cy, float cz, float hx, float hy, float hz, int
         }
     outl = so;
 }
-#define RB(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.5f)
-#define RR(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.8f)
+#define RB(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.2f)
+#define RR(cx, cy, cz, hx, hy, hz, r, g, b) sbox(cx, cy, cz, hx, hy, hz, r, g, b, 0.4f)
 
 // caixa orientada: L[0], L[1], L[2] sao os semi-eixos (ja multiplicados pelo tamanho)
 static void obox(float cx, float cy, float cz, const float L[3][3], int r, int g, int b) {
@@ -448,6 +450,16 @@ static void roomLines(void) {
 
 static void drawUpgrades(int level) {
     for (int k = 0; k < 3; k++) BX(0, 3.9f, 2.0f + k * 4.0f, 1.2f, 0.04f, 0.12f, 255, 255, 230);
+    for (int k = 0; k < 3; k++) RR(6.7f, 0.12f + k * 0.24f, 2.6f, 0.36f, 0.12f, 0.36f, 30, 30, 34);   // pilha de pneus
+    RR(-6.8f, 0.5f, 8.2f, 0.3f, 0.5f, 0.3f, 40, 90, 170);                                            // tambores de oleo
+    RR(-6.2f, 0.5f, 8.7f, 0.3f, 0.5f, 0.3f, 190, 60, 40);
+    BX(-6.8f, 1.02f, 8.2f, 0.28f, 0.02f, 0.28f, 25, 25, 30);
+    for (int k = 0; k < 3; k++) BX(7.7f, 0.5f + k * 0.5f, 7.0f, 0.25f, 0.02f, 1.3f, 120, 90, 60);   // prateleiras
+    BX(7.6f, 0.62f, 6.2f, 0.18f, 0.1f, 0.25f, 150, 120, 70);
+    BX(7.6f, 1.12f, 7.6f, 0.18f, 0.1f, 0.3f, 90, 110, 140);
+    BX(7.6f, 1.62f, 6.8f, 0.18f, 0.1f, 0.25f, 200, 160, 60);
+    BX(-7.6f, 1.2f, 1.0f, 0.1f, 0.3f, 0.1f, 200, 40, 40);                                            // extintor
+    BX(-7.6f, 1.55f, 1.0f, 0.05f, 0.05f, 0.05f, 30, 30, 35);
     if (level >= 1) { // painel de ferramentas na parede
         BX(-7.85f, 1.8f, 6, 0.03f, 0.6f, 1.2f, 120, 90, 60);
         BX(-7.8f, 1.9f, 5.3f, 0.02f, 0.3f, 0.04f, 170, 170, 180);
@@ -472,7 +484,7 @@ static void drawUpgrades(int level) {
 }
 
 // ================= Veiculos e pecas =================
-#define MAXP 28
+#define MAXP 40
 typedef struct {
     float x, y, z, sx, sy, sz;
     int kind, price, st, old, nb, tight, open, cover, b0;
@@ -501,7 +513,150 @@ static int addPart(int kind, float x, float y, float z, float sx, float sy, floa
     return (*BN)++;
 }
 
-static void buildInto(Part *arr, int *cnt, int t, int setg) {
+// ---------- carrocerias com paineis retos e bem encaixados ----------
+typedef struct {
+    float w;                      // meia largura da carroceria
+    float zr, zf;                 // traseira e frente
+    float zl0, zl1;               // porta-malas (tampa): inicio e fim
+    float zd0, zd1;               // porta: inicio e fim
+    float zh0, zh1;               // capo: inicio e fim
+    float yb, yt, yr;             // topo da porta, topo do capo, teto
+    float zrw, zws, zrt, zft;     // vidro traseiro e para-brisa (base e topo)
+    float dlow, ylid;             // base da porta, altura da tampa traseira
+    float wz0, wz1, wr;           // rodas: z de tras, z da frente, raio
+    int bed;                      // 1 = caminhonete (cacamba)
+} Sedan;
+static const Sedan SDN[3] = {
+    {0.92f, 3.95f, 8.1f, 3.92f, 4.68f, 5.26f, 6.38f, 6.42f, 7.98f, 1.02f, 0.97f, 1.6f, 4.72f, 6.5f, 5.19f, 6.17f, 0.52f, 0.98f, 4.6f, 7.4f, 0.35f, 0},
+    {0.84f, 4.0f, 8.0f, 4.0f, 5.1f, 5.5f, 6.4f, 6.75f, 7.95f, 0.98f, 0.93f, 1.48f, 5.15f, 6.72f, 5.5f, 6.25f, 0.5f, 0.94f, 4.7f, 7.3f, 0.33f, 0},
+    {0.97f, 3.2f, 8.8f, 3.4f, 5.25f, 5.55f, 6.75f, 6.85f, 8.55f, 1.38f, 1.12f, 1.95f, 5.3f, 7.05f, 5.45f, 6.5f, 0.62f, 1.3f, 4.4f, 7.6f, 0.4f, 1},
+};
+
+static void sedanParts(const Sedan *d, int pickup, int fusca) {
+    float w = d->w, wx = w + 0.07f, wr = d->wr;
+    addPart(K_WHEEL, -wx, wr, d->wz0, 0.09f, wr, wr, -1, 0, "RODA TRAS ESQ");
+    addPart(K_WHEEL,  wx, wr, d->wz0, 0.09f, wr, wr, -1, 0, "RODA TRAS DIR");
+    addPart(K_WHEEL, -wx, wr, d->wz1, 0.09f, wr, wr, -1, 0, "RODA FRENTE ESQ");
+    addPart(K_WHEEL,  wx, wr, d->wz1, 0.09f, wr, wr, -1, 0, "RODA FRENTE DIR");
+    float hc = (d->zh0 + d->zh1) * 0.5f, hhz = (d->zh1 - d->zh0) * 0.5f - 0.01f;
+    int h = addPart(K_HOOD, 0, d->yt, hc, w - 0.02f, 0.025f, hhz, -1, -1, fusca ? "CAPO DIANTEIRO" : "CAPO");
+    float dz = (d->zd0 + d->zd1) * 0.5f, dhz = (d->zd1 - d->zd0) * 0.5f - 0.01f;
+    float dy = (d->yb + d->dlow) * 0.5f, dhy = (d->yb - d->dlow) * 0.5f - 0.005f;
+    addPart(K_DOOR, -w, dy, dz, 0.03f, dhy, dhz, -1, 0, "PORTA ESQ");
+    addPart(K_DOOR,  w, dy, dz, 0.03f, dhy, dhz, -1, 0, "PORTA DIR");
+    float lc = (d->zl0 + d->zl1) * 0.5f, lhz = (d->zl1 - d->zl0) * 0.5f - 0.01f;
+    int lid = addPart(K_TRUNK, 0, d->ylid, lc, w - 0.02f, 0.025f, lhz, -1, 1,
+                      pickup ? "TAMPA CACAMBA" : fusca ? "TAMPA TRASEIRA" : "PORTA-MALA");
+    addPart(K_BUMPER, 0, 0.55f, d->zf + 0.02f, w, 0.13f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+    addPart(K_BUMPER, 0, 0.55f, d->zr - 0.07f, w, 0.13f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+    float ey = d->yt - 0.27f;
+    if (fusca) addPart(K_ENGINE, 0, ey, lc, w * 0.42f, 0.2f, 0.3f, lid, 0, "MOTOR");
+    else addPart(K_ENGINE, 0, ey, hc, w * 0.42f, 0.2f, (d->zh1 - d->zh0) * 0.25f, h, 0, "MOTOR");
+    addPart(K_BATT, w * 0.6f, ey - 0.04f, d->zh1 - 0.4f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+    float sy = wr * 0.62f, shy = wr * 0.58f, sx = w - 0.12f;
+    addPart(K_SUSP, -sx, sy, d->wz0, 0.06f, shy, 0.06f, -1, 0, "AMORTECEDOR TRAS ESQ");
+    addPart(K_SUSP,  sx, sy, d->wz0, 0.06f, shy, 0.06f, -1, 0, "AMORTECEDOR TRAS DIR");
+    addPart(K_SUSP, -sx, sy, d->wz1, 0.06f, shy, 0.06f, -1, 0, "AMORTECEDOR FRENTE ESQ");
+    addPart(K_SUSP,  sx, sy, d->wz1, 0.06f, shy, 0.06f, -1, 0, "AMORTECEDOR FRENTE DIR");
+    float ez0 = d->zr + 0.3f, ez1 = fusca ? d->zd0 : d->zd1;
+    addPart(K_EXH, w * 0.45f, pickup ? 0.27f : 0.22f, (ez0 + ez1) * 0.5f, 0.07f, 0.08f, (ez1 - ez0) * 0.5f, -1, 0, "ESCAPAMENTO");
+    if (!fusca) addPart(K_RAD, 0, ey + 0.02f, d->zf - 0.12f, w * 0.48f, 0.22f, 0.03f, h, 0, "RADIADOR");
+    float ly = (0.42f + d->yt) * 0.5f + 0.06f;
+    addPart(K_LIGHT, -w * 0.7f, ly, d->zf + 0.01f, 0.15f, 0.08f, 0.04f, -1, 0, "FAROL ESQ");
+    addPart(K_LIGHT,  w * 0.7f, ly, d->zf + 0.01f, 0.15f, 0.08f, 0.04f, -1, 0, "FAROL DIR");
+    // freios (atras das rodas), lanternas, retrovisores, alternador, filtro de ar, tanque e cambio
+    static const char *BRN[4] = {"FREIO TRAS ESQ", "FREIO TRAS DIR", "FREIO FRENTE ESQ", "FREIO FRENTE DIR"};
+    for (int k = 0; k < 4; k++) {
+        float sg = (BA[k].x > 0) ? 1.0f : -1.0f;
+        addPart(K_BRAKE, BA[k].x - sg * (BA[k].sx + 0.03f), wr, BA[k].z, 0.03f, wr * 0.62f, wr * 0.62f, k, 0, BRN[k]);
+    }
+    float ymm = (0.42f + d->yt) * 0.5f;
+    addPart(K_TAILL, -w * 0.72f, ymm + 0.05f, d->zr - 0.005f, 0.15f, 0.07f, 0.04f, -1, 0, "LANTERNA ESQ");
+    addPart(K_TAILL,  w * 0.72f, ymm + 0.05f, d->zr - 0.005f, 0.15f, 0.07f, 0.04f, -1, 0, "LANTERNA DIR");
+    addPart(K_MIRR, -(w + 0.09f), d->yb + 0.06f, d->zd1 - 0.05f, 0.05f, 0.06f, 0.08f, -1, 0, "RETROVISOR ESQ");
+    addPart(K_MIRR,  (w + 0.09f), d->yb + 0.06f, d->zd1 - 0.05f, 0.05f, 0.06f, 0.08f, -1, 0, "RETROVISOR DIR");
+    int bc = fusca ? lid : h;
+    float az = fusca ? lc : hc;
+    addPart(K_ALT, -w * 0.6f, ey - 0.05f, az + 0.1f, 0.09f, 0.09f, 0.09f, bc, 0, "ALTERNADOR");
+    addPart(K_AIRF, -w * 0.72f, ey + 0.1f, az - 0.3f, 0.13f, 0.09f, 0.12f, bc, 0, "FILTRO DE AR");
+    addPart(K_TANK, 0, 0.28f, d->zr + 0.9f, w * 0.38f, 0.1f, 0.45f, -1, 0, "TANQUE DE COMBUSTIVEL");
+    addPart(K_GEAR, 0, 0.28f, dz, 0.16f, 0.1f, 0.5f, -1, 0, "CAMBIO");
+}
+
+static void wheelBrakes(float wr) {
+    static const char *BRN[4] = {"FREIO TRAS ESQ", "FREIO TRAS DIR", "FREIO FRENTE ESQ", "FREIO FRENTE DIR"};
+    for (int k = 0; k < 4; k++) {
+        float sg = (BA[k].x > 0) ? 1.0f : -1.0f;
+        addPart(K_BRAKE, BA[k].x - sg * (BA[k].sx + 0.03f), wr, BA[k].z, 0.03f, wr * 0.62f, wr * 0.62f, k, 0, BRN[k]);
+    }
+}
+
+// onibus: o motor fica embaixo do piso, no fundo; abra a tampa por dentro
+static void busParts(void) {
+    addPart(K_WHEEL, -1.25f, 0.5f, 4.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA TRAS ESQ");
+    addPart(K_WHEEL,  1.25f, 0.5f, 4.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA TRAS DIR");
+    addPart(K_WHEEL, -1.25f, 0.5f, 8.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA FRENTE ESQ");
+    addPart(K_WHEEL,  1.25f, 0.5f, 8.0f, 0.13f, 0.5f, 0.5f, -1, 0, "RODA FRENTE DIR");
+    int h = addPart(K_HOOD, 0, 0.84f, 3.4f, 0.9f, 0.03f, 0.8f, -1, 1, "TAMPA DO MOTOR");
+    addPart(K_DOOR, -1.4f, 1.2f, 8.2f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA MOTORISTA");
+    addPart(K_DOOR,  1.4f, 1.2f, 8.2f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA FRENTE");
+    addPart(K_DOOR,  1.4f, 1.2f, 5.4f, 0.05f, 0.6f, 0.4f, -1, 0, "PORTA MEIO");
+    addPart(K_BUMPER, 0, 0.6f, 9.7f, 1.1f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+    addPart(K_BUMPER, 0, 0.6f, 2.3f, 1.1f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+    addPart(K_ENGINE, 0, 0.58f, 3.4f, 0.5f, 0.2f, 0.5f, h, 0, "MOTOR");
+    addPart(K_BATT, 0.7f, 0.55f, 3.0f, 0.14f, 0.12f, 0.14f, h, 0, "BATERIA");
+    addPart(K_RAD, 0, 0.55f, 2.62f, 0.5f, 0.2f, 0.03f, h, 0, "RADIADOR");
+    addPart(K_ALT, -0.7f, 0.55f, 3.7f, 0.1f, 0.1f, 0.1f, h, 0, "ALTERNADOR");
+    addPart(K_AIRF, -0.68f, 0.62f, 3.0f, 0.14f, 0.09f, 0.12f, h, 0, "FILTRO DE AR");
+    addPart(K_SUSP, -0.95f, 0.3f, 4.0f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR TRAS ESQ");
+    addPart(K_SUSP,  0.95f, 0.3f, 4.0f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR TRAS DIR");
+    addPart(K_SUSP, -0.95f, 0.3f, 8.0f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE ESQ");
+    addPart(K_SUSP,  0.95f, 0.3f, 8.0f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE DIR");
+    addPart(K_EXH, 0.8f, 0.3f, 3.0f, 0.09f, 0.1f, 0.7f, -1, 0, "ESCAPAMENTO");
+    addPart(K_LIGHT, -0.8f, 0.8f, 9.66f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL ESQ");
+    addPart(K_LIGHT,  0.8f, 0.8f, 9.66f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL DIR");
+    wheelBrakes(0.5f);
+    addPart(K_TAILL, -1.0f, 0.95f, 2.41f, 0.2f, 0.1f, 0.04f, -1, 0, "LANTERNA ESQ");
+    addPart(K_TAILL,  1.0f, 0.95f, 2.41f, 0.2f, 0.1f, 0.04f, -1, 0, "LANTERNA DIR");
+    addPart(K_MIRR, -1.55f, 1.75f, 9.3f, 0.06f, 0.15f, 0.08f, -1, 0, "RETROVISOR ESQ");
+    addPart(K_MIRR,  1.55f, 1.75f, 9.3f, 0.06f, 0.15f, 0.08f, -1, 0, "RETROVISOR DIR");
+    addPart(K_TANK, -0.7f, 0.3f, 6.3f, 0.45f, 0.12f, 0.7f, -1, 0, "TANQUE DE COMBUSTIVEL");
+    addPart(K_GEAR, 0, 0.3f, 4.9f, 0.18f, 0.1f, 0.5f, -1, 0, "CAMBIO");
+}
+
+static void truckParts(void) {
+    addPart(K_WHEEL, -1.2f, 0.55f, 3.2f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA TRAS ESQ");
+    addPart(K_WHEEL,  1.2f, 0.55f, 3.2f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA TRAS DIR");
+    addPart(K_WHEEL, -1.2f, 0.55f, 8.6f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA FRENTE ESQ");
+    addPart(K_WHEEL,  1.2f, 0.55f, 8.6f, 0.13f, 0.55f, 0.55f, -1, 0, "RODA FRENTE DIR");
+    int h = addPart(K_HOOD, 0, 1.5f, 9.6f, 0.95f, 0.06f, 0.55f, -1, -1, "CAPO");
+    addPart(K_DOOR, -1.1f, 1.5f, 8.2f, 0.05f, 0.5f, 0.5f, -1, 0, "PORTA ESQ");
+    addPart(K_DOOR,  1.1f, 1.5f, 8.2f, 0.05f, 0.5f, 0.5f, -1, 0, "PORTA DIR");
+    addPart(K_TRUNK, 0, 1.7f, 2.0f, 1.1f, 0.7f, 0.04f, -1, 0, "PORTA DA CARGA");
+    addPart(K_BUMPER, 0, 0.65f, 10.3f, 1.0f, 0.15f, 0.08f, -1, 0, "PARACHOQUE FRENTE");
+    addPart(K_BUMPER, 0, 0.65f, 1.7f, 1.0f, 0.15f, 0.08f, -1, 0, "PARACHOQUE TRAS");
+    addPart(K_ENGINE, 0, 1.15f, 9.6f, 0.45f, 0.25f, 0.4f, h, 0, "MOTOR");
+    addPart(K_BATT, 0.6f, 1.15f, 10.0f, 0.15f, 0.12f, 0.15f, h, 0, "BATERIA");
+    addPart(K_RAD, 0, 1.2f, 10.12f, 0.5f, 0.3f, 0.04f, h, 0, "RADIADOR");
+    addPart(K_ALT, -0.6f, 1.1f, 9.4f, 0.1f, 0.1f, 0.1f, h, 0, "ALTERNADOR");
+    addPart(K_AIRF, -0.7f, 1.3f, 9.8f, 0.14f, 0.1f, 0.12f, h, 0, "FILTRO DE AR");
+    addPart(K_SUSP, -0.9f, 0.3f, 3.2f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR TRAS ESQ");
+    addPart(K_SUSP,  0.9f, 0.3f, 3.2f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR TRAS DIR");
+    addPart(K_SUSP, -0.9f, 0.3f, 8.6f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE ESQ");
+    addPart(K_SUSP,  0.9f, 0.3f, 8.6f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE DIR");
+    addPart(K_EXH, 0.9f, 0.35f, 6.0f, 0.1f, 0.1f, 2.2f, -1, 0, "ESCAPAMENTO");
+    addPart(K_LIGHT, -0.7f, 1.0f, 10.24f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL ESQ");
+    addPart(K_LIGHT,  0.7f, 1.0f, 10.24f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL DIR");
+    wheelBrakes(0.55f);
+    addPart(K_TAILL, -0.85f, 0.85f, 1.93f, 0.15f, 0.08f, 0.04f, -1, 0, "LANTERNA ESQ");
+    addPart(K_TAILL,  0.85f, 0.85f, 1.93f, 0.15f, 0.08f, 0.04f, -1, 0, "LANTERNA DIR");
+    addPart(K_MIRR, -1.25f, 1.9f, 8.75f, 0.06f, 0.14f, 0.08f, -1, 0, "RETROVISOR ESQ");
+    addPart(K_MIRR,  1.25f, 1.9f, 8.75f, 0.06f, 0.14f, 0.08f, -1, 0, "RETROVISOR DIR");
+    addPart(K_TANK, -0.7f, 0.42f, 6.0f, 0.35f, 0.14f, 0.8f, -1, 0, "TANQUE DE COMBUSTIVEL");
+    addPart(K_GEAR, 0, 0.42f, 7.4f, 0.2f, 0.12f, 0.5f, -1, 0, "CAMBIO");
+}
+
+static void buildIntoOld(Part *arr, int *cnt, int t, int setg) {
     BA = arr; BN = cnt; BT = t; *cnt = 0;
     float x0 = -1.3f, x1 = 1.3f, z0 = 3.6f, z1 = 8.4f;
     int h;
@@ -595,8 +750,8 @@ static void buildInto(Part *arr, int *cnt, int t, int setg) {
         addPart(K_SUSP,  0.95f, 0.3f, 8.0f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE DIR");
         addPart(K_EXH, 0.8f, 0.3f, 4.5f, 0.09f, 0.1f, 2.0f, -1, 0, "ESCAPAMENTO");
         addPart(K_RAD, 0, 0.85f, 9.55f, 0.5f, 0.3f, 0.04f, h, 0, "RADIADOR");
-        addPart(K_LIGHT, -0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.05f, -1, 0, "FAROL ESQ");
-        addPart(K_LIGHT,  0.8f, 0.8f, 9.78f, 0.14f, 0.08f, 0.05f, -1, 0, "FAROL DIR");
+        addPart(K_LIGHT, -0.8f, 0.8f, 9.66f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL ESQ");
+        addPart(K_LIGHT,  0.8f, 0.8f, 9.66f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL DIR");
         break;
     case V_TRUCK:
         x0 = -1.7f; x1 = 1.7f; z0 = 1.6f; z1 = 10.4f;
@@ -617,9 +772,9 @@ static void buildInto(Part *arr, int *cnt, int t, int setg) {
         addPart(K_SUSP, -0.9f, 0.3f, 8.6f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE ESQ");
         addPart(K_SUSP,  0.9f, 0.3f, 8.6f, 0.08f, 0.28f, 0.08f, -1, 0, "AMORTECEDOR FRENTE DIR");
         addPart(K_EXH, 0.9f, 0.35f, 6.0f, 0.1f, 0.1f, 2.2f, -1, 0, "ESCAPAMENTO");
-        addPart(K_RAD, 0, 1.2f, 10.22f, 0.5f, 0.3f, 0.04f, h, 0, "RADIADOR");
-        addPart(K_LIGHT, -0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.05f, -1, 0, "FAROL ESQ");
-        addPart(K_LIGHT,  0.7f, 1.0f, 10.38f, 0.14f, 0.08f, 0.05f, -1, 0, "FAROL DIR");
+        addPart(K_RAD, 0, 1.2f, 10.12f, 0.5f, 0.3f, 0.04f, h, 0, "RADIADOR");
+        addPart(K_LIGHT, -0.7f, 1.0f, 10.24f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL ESQ");
+        addPart(K_LIGHT,  0.7f, 1.0f, 10.24f, 0.14f, 0.08f, 0.04f, -1, 0, "FAROL DIR");
         break;
     default: // V_MOTO
         x0 = -0.7f; x1 = 0.7f; z0 = 4.2f; z1 = 7.8f;
@@ -631,9 +786,30 @@ static void buildInto(Part *arr, int *cnt, int t, int setg) {
         addPart(K_SUSP, 0.12f, 0.4f, 4.9f, 0.04f, 0.22f, 0.04f, -1, 0, "SUSPENSAO TRAS");
         addPart(K_EXH, 0.25f, 0.4f, 5.0f, 0.05f, 0.05f, 0.6f, -1, 0, "ESCAPAMENTO");
         addPart(K_LIGHT, 0, 0.95f, 7.3f, 0.1f, 0.1f, 0.06f, -1, 0, "FAROL");
+        addPart(K_TAILL, 0, 0.9f, 4.45f, 0.08f, 0.05f, 0.04f, -1, 0, "LANTERNA");
+        addPart(K_BRAKE, 0.11f, 0.35f, 7.2f, 0.03f, 0.22f, 0.22f, 0, 0, "FREIO FRENTE");
+        addPart(K_BRAKE, 0.11f, 0.35f, 4.8f, 0.03f, 0.22f, 0.22f, 1, 0, "FREIO TRAS");
         break;
     }
     if (setg) { vtype = t; VX0 = x0; VX1 = x1; VZ0 = z0; VZ1 = z1; }
+}
+
+static void buildInto(Part *arr, int *cnt, int t, int setg) {
+    if (t == V_MOTO) { buildIntoOld(arr, cnt, t, setg); return; }
+    BA = arr; BN = cnt; BT = t; *cnt = 0;
+    if (t == V_BUS) {
+        busParts();
+        if (setg) { vtype = t; VX0 = -1.6f; VX1 = 1.6f; VZ0 = 2.2f; VZ1 = 9.8f; }
+        return;
+    }
+    if (t == V_TRUCK) {
+        truckParts();
+        if (setg) { vtype = t; VX0 = -1.7f; VX1 = 1.7f; VZ0 = 1.6f; VZ1 = 10.4f; }
+        return;
+    }
+    const Sedan *d = &SDN[t == V_CAR ? 0 : t == V_FUSCA ? 1 : 2];
+    sedanParts(d, t == V_PICKUP, t == V_FUSCA);
+    if (setg) { vtype = t; VX0 = -(d->w + 0.45f); VX1 = d->w + 0.45f; VZ0 = d->zr - 0.35f; VZ1 = d->zf + 0.35f; }
 }
 
 static void buildVehicle(int t) { buildInto(P, &NP, t, 1); }
@@ -643,9 +819,20 @@ static void resetParts(void) {
     for (int i = 0; i < NP; i++) { P[i].st = 0; P[i].old = 0; P[i].tight = P[i].nb; P[i].open = 0; P[i].b0 = 0; }
 }
 
-static int hitveh(float x, float z) { return NP > 0 && x > VX0 && x < VX1 && z > VZ0 && z < VZ1; }
+static int hitveh(float x, float z) {
+    if (NP == 0) return 0;
+    if (vtype == V_BUS) { // onibus oco: so passa pelas portas abertas ou removidas
+        if (!(x > -1.6f && x < 1.6f && z > 2.2f && z < 9.8f)) return 0;
+        if (x > -1.25f && x < 1.25f && z > 2.55f && z < 9.45f) return 0;
+        for (int i = 0; i < NP; i++)
+            if (P[i].kind == K_DOOR && (P[i].open || P[i].st == 2) && fabsf(z - P[i].z) < P[i].sz + 0.15f && ((x > 0) == (P[i].x > 0)))
+                return 0;
+        return 1;
+    }
+    return x > VX0 && x < VX1 && z > VZ0 && z < VZ1;
+}
 static int openable(int k) { return k == K_HOOD || k == K_DOOR || k == K_TRUNK; }
-static int needsLift(int k) { return k == K_SUSP || k == K_EXH; }
+static int needsLift(int k) { return k == K_SUSP || k == K_EXH || k == K_TANK || k == K_GEAR; }
 static int hidden(int i) {
     int c = P[i].cover;
     return c >= 0 && P[c].st != 2 && !P[c].open;
@@ -764,27 +951,26 @@ static void drawPart(int i) {
     case K_HOOD:
         if (p->open) openLid(cx, p->y, p->z + ((p->hinge < 0) ? -p->sz : p->sz), p->sx, p->sy, p->sz, (p->hinge < 0) ? -1.0f : 1.0f,
                              bad ? 170 : CR, bad ? 50 : CG, bad ? 40 : CB);
-        else SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
+        else BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
         if (!p->open) {
             BP(cx - hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
             BP(cx + hx * 0.4f, cy + hy + 0.01f, cz, hx * 0.15f, 0.01f, hz * 0.5f, CR * 2 / 3, CG * 2 / 3, CB * 2 / 3);
         }
         break;
     case K_DOOR:
-        SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.5f);
+        BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
         if (!p->open) {
             BX(cx + sgn * (hx + 0.02f), cy + hy * 0.6f, cz + hz * 0.5f, 0.03f, 0.03f, 0.1f, 200, 200, 210);
-            BX(cx + sgn * (hx + 0.02f), cy + hy + 0.15f, cz + hz * 0.8f, 0.03f, 0.05f, 0.08f, 40, 40, 50);
         }
         break;
     case K_TRUNK:
         if (p->open && p->sy <= p->sx && p->sy <= p->sz)
             openLid(cx, p->y, p->z + ((p->hinge < 0) ? -p->sz : p->sz), p->sx, p->sy, p->sz, (p->hinge < 0) ? -1.0f : 1.0f,
                     bad ? 170 : CR, bad ? 50 : CG, bad ? 40 : CB);
-        else SBP(cx, cy, cz, hx, hy, hz, CR, CG, CB, 0.55f);
+        else BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
         break;
     case K_BUMPER:
-        SBP(cx, cy, cz, hx, hy, hz, 110, 110, 120, 0.7f);
+        SBP(cx, cy, cz, hx, hy, hz, 110, 110, 120, 0.3f);
         if (cz > 6.0f) BX(cx, cy, cz + hz + 0.01f, hx * 0.45f, hy * 0.35f, 0.01f, 30, 30, 35);
         else BX(cx, cy, cz - hz - 0.01f, hx * 0.25f, hy * 0.5f, 0.01f, 240, 240, 240);
         break;
@@ -806,9 +992,39 @@ static void drawPart(int i) {
         BP(cx, cy, cz, hx, hy, hz, 50, 50, 55);
         for (int k = 0; k < 4; k++) BP(cx, cy - hy * 0.6f + k * hy * 0.4f, cz + hz + 0.005f, hx * 0.95f, 0.01f, 0.005f, 140, 140, 150);
         break;
+    case K_TAILL:
+        BP(cx, cy, cz, hx, hy, hz, 220, 30, 30);
+        BX(cx, cy, cz - hz - 0.005f, hx * 0.5f, hy * 0.5f, 0.01f, 255, 120, 100);
+        break;
+    case K_MIRR:
+        BP(cx, cy, cz, hx, hy, hz, CR, CG, CB);
+        BX(cx + sgn * hx, cy, cz, 0.01f, hy * 0.8f, hz * 0.85f, 60, 90, 120);
+        BX(cx - sgn * (hx + 0.03f), cy - hy * 0.5f, cz + hz * 0.2f, 0.04f, 0.02f, 0.03f, 30, 30, 35);
+        break;
+    case K_ALT:
+        BP(cx, cy, cz, hx, hy, hz, 90, 90, 100);
+        BP(cx, cy, cz + hz + 0.02f, hx * 0.7f, hy * 0.7f, 0.03f, 160, 160, 170);
+        break;
+    case K_AIRF:
+        BP(cx, cy, cz, hx, hy, hz, 200, 190, 150);
+        for (int k = 0; k < 3; k++) BX(cx, cy + hy + 0.01f, cz - hz * 0.6f + k * hz * 0.6f, hx * 0.9f, 0.01f, 0.015f, 80, 75, 60);
+        break;
+    case K_BRAKE:
+        BP(cx, cy, cz, hx, hy, hz, 140, 140, 150);
+        BP(cx + sgn * (hx + 0.02f), cy + hy * 0.55f, cz, 0.03f, hy * 0.35f, hz * 0.3f, 200, 40, 40);
+        break;
+    case K_TANK:
+        BP(cx, cy, cz, hx, hy, hz, 90, 90, 100);
+        BX(cx, cy - hy - 0.01f, cz - hz * 0.4f, hx * 1.05f, 0.01f, 0.03f, 50, 50, 55);
+        BX(cx, cy - hy - 0.01f, cz + hz * 0.4f, hx * 1.05f, 0.01f, 0.03f, 50, 50, 55);
+        break;
+    case K_GEAR:
+        BP(cx, cy, cz, hx, hy, hz, 100, 100, 110);
+        BX(cx, cy, cz + hz + 0.1f, 0.03f, 0.03f, 0.1f, 70, 70, 75);
+        break;
     case K_LIGHT:
         BP(cx, cy, cz - hz * 0.5f, hx * 1.15f, hy * 1.15f, hz * 0.5f, 60, 60, 65);
-        SBP(cx, cy, cz, hx, hy, hz, 255, 240, 170, 0.8f);
+        SBP(cx, cy, cz, hx, hy, hz, 255, 240, 170, 0.4f);
         break;
     default:
         BP(cx, cy, cz, hx, hy, hz, 25, 25, 30);
@@ -819,7 +1035,7 @@ static void drawPart(int i) {
     drawBolts(i, cx, cy, cz, hx, hy, hz);
 }
 
-static void drawBody(void) {
+static void drawBodyOld(void) {
     switch (vtype) {
     case V_CAR:
         RB(0, 0.5f, 6, 0.9f, 0.15f, 2.0f, 150, 150, 160);
@@ -920,9 +1136,207 @@ static void drawBody(void) {
         RR(0, 0.95f, 5.4f, 0.15f, 0.05f, 0.4f, 30, 30, 35);
         BX(0, 0.7f, 7.0f, 0.04f, 0.35f, 0.04f, 160, 160, 170);
         BX(0, 1.1f, 7.0f, 0.35f, 0.03f, 0.04f, 60, 60, 65);
-        BX(0, 0.9f, 4.45f, 0.08f, 0.04f, 0.03f, 220, 30, 30);
         BX(0, 0.45f, 5.0f, 0.04f, 0.04f, 0.45f, 110, 110, 120);
         break;
+    }
+}
+
+static float lin(float a, float b, float t) { return a + (b - a) * t; }
+
+// carro, fusca e caminhonete: casco com bordas retas, vaos para porta, capo e tampa
+static void sedanBody(const Sedan *d) {
+    float w = d->w, zr = d->zr, zf = d->zf, yb = d->yb, yt = d->yt, yr = d->yr;
+    float zmid = (zr + zf) * 0.5f;
+    float ym = (0.42f + yt) * 0.5f, hym = (yt - 0.42f) * 0.5f;
+    float zdm = (d->zd0 + d->zd1) * 0.5f, hzd = (d->zd1 - d->zd0) * 0.5f;
+    float ybase = yt + 0.01f, ytop = yr - 0.02f, so = yt - 0.97f;
+
+    BX(0, 0.40f, zmid, w - 0.02f, 0.10f, (zf - zr) * 0.5f, 50, 50, 55);                 // por baixo
+    BX(-w, 0.43f, zdm, 0.03f, 0.09f, hzd + 0.02f, CR, CG, CB);                           // soleiras
+    BX( w, 0.43f, zdm, 0.03f, 0.09f, hzd + 0.02f, CR, CG, CB);
+    // frente: nariz, grade, paralamas e parede do motor
+    BX(0, ym, zf - 0.02f, w - 0.01f, hym, 0.03f, CR, CG, CB);
+    BX(0, 0.62f, zf + 0.012f, w * 0.5f, 0.09f, 0.012f, 20, 20, 24);
+    float zfs = (d->zd1 + zf) * 0.5f, hzf = (zf - d->zd1) * 0.5f;
+    BX(-w, ym, zfs, 0.03f, hym, hzf, CR, CG, CB);
+    BX( w, ym, zfs, 0.03f, hym, hzf, CR, CG, CB);
+    BX(0, 0.75f, d->zh0 - 0.02f, w - 0.03f, 0.33f, 0.03f, 35, 35, 40);
+    if (d->zws > d->zh0) BX(0, yt - 0.03f, (d->zh0 + d->zws) * 0.5f, w - 0.02f, 0.03f, (d->zws - d->zh0) * 0.5f + 0.01f, CR, CG, CB);
+    // traseira
+    if (d->bed) {
+        float zbm = (zr + d->zl1) * 0.5f, hzb = (d->zl1 - zr) * 0.5f;
+        BX(0, 0.80f, zbm, w - 0.04f, 0.03f, hzb, 50, 50, 55);                            // piso da cacamba
+        BX(-w, 1.02f, zbm, 0.03f, 0.25f, hzb, CR, CG, CB);                               // laterais
+        BX( w, 1.02f, zbm, 0.03f, 0.25f, hzb, CR, CG, CB);
+        BX(0, 1.02f, d->zl1 + 0.03f, w - 0.01f, 0.25f, 0.03f, CR, CG, CB);              // parede da frente
+        BX(0, 1.0f, zr + 0.03f, w - 0.02f, 0.25f, 0.03f, CR, CG, CB);                   // porta traseira
+        float zcs = (d->zl1 + d->zd0) * 0.5f, hzc = (d->zd0 - d->zl1) * 0.5f;
+        BX(-w, ym, zcs, 0.03f, hym, hzc, CR, CG, CB);
+        BX( w, ym, zcs, 0.03f, hym, hzc, CR, CG, CB);
+    } else {
+        float zqs = (zr + d->zd0) * 0.5f, hzq = (d->zd0 - zr) * 0.5f;
+        BX(-w, ym, zqs, 0.03f, hym, hzq, CR, CG, CB);                                    // lateral traseira
+        BX( w, ym, zqs, 0.03f, hym, hzq, CR, CG, CB);
+        BX(0, ym, zr + 0.02f, w - 0.01f, hym, 0.03f, CR, CG, CB);                        // painel traseiro
+        if (d->zrw > d->zl1) BX(0, yt - 0.03f, (d->zl1 + d->zrw) * 0.5f, w - 0.02f, 0.03f, (d->zrw - d->zl1) * 0.5f + 0.01f, CR, CG, CB);
+    }
+    // paralamas sobre as rodas
+    for (int k = 0; k < 2; k++) {
+        float wz = k ? d->wz1 : d->wz0;
+        BX(-(w + 0.06f), d->wr * 2.0f + 0.05f, wz, 0.07f, 0.04f, d->wr + 0.1f, CR, CG, CB);
+        BX( (w + 0.06f), d->wr * 2.0f + 0.05f, wz, 0.07f, 0.04f, d->wr + 0.1f, CR, CG, CB);
+    }
+    // interior
+    BX(0, 0.54f + so, zdm, w - 0.04f, 0.03f, hzd + 0.25f, 40, 40, 48);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        BX(sd * w * 0.45f, 0.72f + so, d->zd0 + 0.3f, 0.26f, 0.1f, 0.24f, 30, 30, 35);
+        BX(sd * w * 0.45f, 1.0f + so, d->zd0 + 0.08f, 0.26f, 0.3f, 0.05f, 30, 30, 35);
+    }
+    BX(0, yt - 0.06f, d->zws - 0.12f, w - 0.05f, 0.12f, 0.1f, 45, 45, 50);
+    BX(-w * 0.45f, yt + 0.06f, d->zws - 0.5f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
+    BX(0, 0.7f + so, zdm, 0.08f, 0.1f, 0.3f, 55, 55, 60);
+    // teto e vidros
+    BX(0, yr, (d->zrt + d->zft) * 0.5f, w - 0.02f, 0.025f, (d->zft - d->zrt) * 0.5f, CR, CG, CB);
+    float xg = w - 0.03f;
+    glass(-xg, ybase, d->zws, xg, ybase, d->zws, xg, ytop, d->zft, -xg, ytop, d->zft);
+    glass(-xg, ybase, d->zrw, xg, ybase, d->zrw, xg, ytop, d->zrt, -xg, ytop, d->zrt);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float x = sd * (w + 0.005f);
+        float tb = (yb + 0.02f - ybase) / (ytop - ybase), tt = (yr - 0.035f - ybase) / (ytop - ybase);
+        float zf0 = lin(d->zws, d->zft, tb) - 0.04f, zf1 = lin(d->zws, d->zft, tt) - 0.04f;
+        float zbk = d->zd0 + 0.07f;
+        glass(x, yb + 0.02f, zbk, x, yb + 0.02f, zf0, x, yr - 0.035f, zf1, x, yr - 0.035f, zbk);
+        quad(x, ybase, d->zws, x, ybase, d->zws - 0.08f, x, ytop, d->zft - 0.08f, x, ytop, d->zft, CR, CG, CB);       // pilar A
+        quad(x, ybase, d->zrw, x, ybase, zbk, x, ytop, zbk, x, ytop, d->zrt, CR, CG, CB);                              // pilares B e C
+        BX(sd * (w + 0.015f), yb + 0.01f, zdm, 0.012f, 0.012f, hzd, 20, 20, 22);                                      // friso da porta
+    }
+}
+
+static void busBody(void) {
+    int pr = CR * 4 / 5, pg = CG * 4 / 5, pb = CB * 4 / 5;
+    BX(0, 0.6f, 6, 1.3f, 0.15f, 3.6f, 50, 50, 55);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        BX(sd * 1.4f, 0.95f, 5.55f, 0.03f, 0.2f, 3.1f, CR, CG, CB);
+        BX(sd * 1.4f, 1.25f, 5.55f, 0.03f, 0.1f, 3.1f, CR, CG, CB);
+    }
+    BX(0, 2.4f, 6, 1.45f, 0.04f, 3.65f, CR, CG, CB);
+    BX(0, 1.45f, 2.45f, 1.4f, 0.95f, 0.03f, CR, CG, CB);
+    glass(-1.3f, 1.3f, 2.42f, 1.3f, 1.3f, 2.42f, 1.3f, 2.3f, 2.42f, -1.3f, 2.3f, 2.42f);
+    for (int k = 0; k < 8; k++) {
+        float z = 2.55f + k * 0.95f;
+        BX(-1.41f, 1.8f, z, 0.025f, 0.62f, 0.04f, pr, pg, pb);
+        BX( 1.41f, 1.8f, z, 0.025f, 0.62f, 0.04f, pr, pg, pb);
+        if (k < 7) {
+            glass(-1.405f, 1.35f, z + 0.05f, -1.405f, 1.35f, z + 0.9f, -1.405f, 2.3f, z + 0.9f, -1.405f, 2.3f, z + 0.05f);
+            glass( 1.405f, 1.35f, z + 0.05f,  1.405f, 1.35f, z + 0.9f,  1.405f, 2.3f, z + 0.9f,  1.405f, 2.3f, z + 0.05f);
+        }
+    }
+    BX(0, 0.78f, 6, 1.3f, 0.03f, 3.0f, 40, 40, 48);
+    for (int r = 0; r < 5; r++) {
+        float z = 3.0f + r * 1.0f;
+        BX(-0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+        BX( 0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+        BX(-0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+        BX( 0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+    }
+    // frente: parede do motor, paralamas, frisos, painel frontal e para-brisa
+    BX(0, 1.0f, 8.65f, 1.38f, 0.55f, 0.03f, 35, 35, 40);
+    BX(-1.38f, 0.72f, 9.15f, 0.03f, 0.23f, 0.5f, CR, CG, CB);
+    BX( 1.38f, 0.72f, 9.15f, 0.03f, 0.23f, 0.5f, CR, CG, CB);
+    BX(-1.14f, 0.97f, 9.15f, 0.24f, 0.03f, 0.5f, CR, CG, CB);
+    BX( 1.14f, 0.97f, 9.15f, 0.24f, 0.03f, 0.5f, CR, CG, CB);
+    BX(0, 0.9f, 9.62f, 1.38f, 0.45f, 0.03f, CR, CG, CB);
+    BX(0, 0.82f, 9.655f, 0.7f, 0.12f, 0.012f, 20, 20, 24);
+    glass(-1.35f, 1.4f, 9.55f, 1.35f, 1.4f, 9.55f, 1.35f, 2.35f, 9.42f, -1.35f, 2.35f, 9.42f);
+    BX(0, 1.3f, 9.3f, 1.35f, 0.12f, 0.1f, 45, 45, 50);
+    BX(-1.0f, 1.2f, 8.9f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
+}
+
+static void truckBody(void) {
+    int pr = CR * 4 / 5, pg = CG * 4 / 5, pb = CB * 4 / 5;
+    BX(0, 0.7f, 6, 1.0f, 0.15f, 4.2f, 50, 50, 55);
+    // cabine
+    BX(-1.1f, 0.95f, 8.2f, 0.03f, 0.1f, 0.52f, CR, CG, CB);
+    BX( 1.1f, 0.95f, 8.2f, 0.03f, 0.1f, 0.52f, CR, CG, CB);
+    BX(0, 0.95f, 8.2f, 1.05f, 0.05f, 0.65f, 40, 40, 48);
+    BX(0, 1.6f, 7.58f, 1.05f, 0.65f, 0.03f, CR, CG, CB);
+    BX(0, 2.3f, 8.2f, 1.1f, 0.04f, 0.65f, CR, CG, CB);
+    BX(-1.07f, 1.85f, 8.78f, 0.04f, 0.45f, 0.04f, pr, pg, pb);
+    BX( 1.07f, 1.85f, 8.78f, 0.04f, 0.45f, 0.04f, pr, pg, pb);
+    BX(-1.1f, 1.2f, 7.68f, 0.03f, 0.25f, 0.1f, CR, CG, CB);
+    BX( 1.1f, 1.2f, 7.68f, 0.03f, 0.25f, 0.1f, CR, CG, CB);
+    glass(-1.03f, 1.45f, 8.85f, 1.03f, 1.45f, 8.85f, 1.03f, 2.25f, 8.78f, -1.03f, 2.25f, 8.78f);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float x = sd * 1.085f;
+        glass(x, 2.02f, 7.72f, x, 2.02f, 8.75f, x, 2.25f, 8.75f, x, 2.25f, 7.72f);
+    }
+    BX(0, 1.15f, 8.9f, 1.04f, 0.4f, 0.03f, CR, CG, CB);
+    BX(-0.4f, 1.3f, 8.2f, 0.3f, 0.12f, 0.25f, 30, 30, 35);
+    BX( 0.4f, 1.3f, 8.2f, 0.3f, 0.12f, 0.25f, 30, 30, 35);
+    BX(0, 1.5f, 8.8f, 1.0f, 0.14f, 0.08f, 45, 45, 50);
+    // compartimento do motor
+    BX(-1.0f, 1.2f, 9.6f, 0.03f, 0.3f, 0.55f, CR, CG, CB);
+    BX( 1.0f, 1.2f, 9.6f, 0.03f, 0.3f, 0.55f, CR, CG, CB);
+    BX(0, 0.9f, 9.6f, 0.97f, 0.03f, 0.55f, 45, 45, 50);
+    BX(0, 1.15f, 10.2f, 1.0f, 0.4f, 0.03f, CR, CG, CB);
+    BX(0, 1.1f, 10.23f, 0.55f, 0.15f, 0.012f, 20, 20, 24);
+    // carroceria de carga
+    BX(-1.18f, 1.6f, 4.9f, 0.04f, 0.9f, 2.9f, 200, 200, 210);
+    BX( 1.18f, 1.6f, 4.9f, 0.04f, 0.9f, 2.9f, 200, 200, 210);
+    BX(0, 2.5f, 4.9f, 1.2f, 0.04f, 2.9f, 200, 200, 210);
+    BX(0, 1.6f, 7.8f, 1.2f, 0.9f, 0.04f, 200, 200, 210);
+}
+
+static void busBody2(void) {
+    int pr = CR * 4 / 5, pg = CG * 4 / 5, pb = CB * 4 / 5;
+    BX(0, 0.6f, 6.9f, 1.3f, 0.15f, 2.7f, 50, 50, 55);                 // quadro (frente)
+    BX(-1.1f, 0.6f, 3.4f, 0.2f, 0.15f, 0.8f, 50, 50, 55);             // longarinas do fundo
+    BX( 1.1f, 0.6f, 3.4f, 0.2f, 0.15f, 0.8f, 50, 50, 55);
+    BX(0, 0.37f, 3.4f, 0.9f, 0.03f, 0.8f, 40, 40, 45);                // fundo do vao do motor
+    BX(0, 0.78f, 6.9f, 1.3f, 0.03f, 2.7f, 40, 40, 48);                // piso interno
+    BX(-1.1f, 0.78f, 3.4f, 0.2f, 0.03f, 0.8f, 40, 40, 48);
+    BX( 1.1f, 0.78f, 3.4f, 0.2f, 0.03f, 0.8f, 40, 40, 48);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        BX(sd * 1.4f, 0.95f, 5.55f, 0.03f, 0.2f, 3.1f, CR, CG, CB);
+        BX(sd * 1.4f, 1.25f, 5.55f, 0.03f, 0.1f, 3.1f, CR, CG, CB);
+        BX(sd * 1.4f, 0.82f, 9.1f, 0.03f, 0.33f, 0.5f, CR, CG, CB);
+    }
+    BX(0, 2.4f, 6, 1.45f, 0.04f, 3.65f, CR, CG, CB);                  // teto
+    BX(0, 1.45f, 2.45f, 1.4f, 0.95f, 0.03f, CR, CG, CB);              // traseira
+    glass(-1.3f, 1.3f, 2.42f, 1.3f, 1.3f, 2.42f, 1.3f, 2.3f, 2.42f, -1.3f, 2.3f, 2.42f);
+    for (int k = 0; k < 8; k++) {
+        float z = 2.55f + k * 0.95f;
+        BX(-1.41f, 1.8f, z, 0.025f, 0.62f, 0.04f, pr, pg, pb);
+        BX( 1.41f, 1.8f, z, 0.025f, 0.62f, 0.04f, pr, pg, pb);
+        if (k < 7) {
+            glass(-1.405f, 1.35f, z + 0.05f, -1.405f, 1.35f, z + 0.9f, -1.405f, 2.3f, z + 0.9f, -1.405f, 2.3f, z + 0.05f);
+            glass( 1.405f, 1.35f, z + 0.05f,  1.405f, 1.35f, z + 0.9f,  1.405f, 2.3f, z + 0.9f,  1.405f, 2.3f, z + 0.05f);
+        }
+    }
+    for (int r = 0; r < 4; r++) {                                      // bancos
+        float z = 4.8f + r * 0.95f;
+        BX(-0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+        BX( 0.75f, 1.1f, z, 0.3f, 0.12f, 0.25f, 40, 40, 70);
+        BX(-0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+        BX( 0.75f, 1.5f, z - 0.2f, 0.3f, 0.3f, 0.04f, 40, 40, 70);
+    }
+    BX(-0.8f, 1.1f, 8.9f, 0.3f, 0.12f, 0.25f, 30, 30, 35);             // banco do motorista
+    BX(-0.8f, 1.5f, 8.7f, 0.3f, 0.3f, 0.04f, 30, 30, 35);
+    BX(0, 0.9f, 9.62f, 1.38f, 0.45f, 0.03f, CR, CG, CB);              // frente
+    BX(0, 0.82f, 9.655f, 0.7f, 0.12f, 0.012f, 20, 20, 24);
+    glass(-1.35f, 1.4f, 9.55f, 1.35f, 1.4f, 9.55f, 1.35f, 2.35f, 9.42f, -1.35f, 2.35f, 9.42f);
+    BX(0, 1.3f, 9.3f, 1.35f, 0.12f, 0.1f, 45, 45, 50);
+    BX(-0.9f, 1.2f, 9.0f, 0.14f, 0.14f, 0.02f, 20, 20, 20);
+}
+
+static void drawBody(void) {
+    switch (vtype) {
+    case V_CAR:    sedanBody(&SDN[0]); break;
+    case V_FUSCA:  sedanBody(&SDN[1]); break;
+    case V_PICKUP: sedanBody(&SDN[2]); break;
+    case V_BUS:    busBody2(); break;
+    case V_TRUCK:  truckBody(); break;
+    default:       drawBodyOld(); break;
     }
 }
 
@@ -949,7 +1363,8 @@ static void drawHands(float bob, float ext, int tool) {
     BC(0.34f, -0.50f + u, 0.55f + d, 0.09f, 0.09f, 0.22f, 60, 90, 200);
     BC(0.32f, -0.42f + u, 0.72f + d, 0.065f, 0.065f, 0.15f, 224, 172, 140);
     BC(0.30f, -0.36f + u, 0.95f + d, 0.07f, 0.05f, 0.09f, 224, 172, 140);
-    if (tool == 0) {        // chave Philips
+    if (tool < 0) {
+    } else if (tool == 0) {        // chave Philips
         BC(0.30f, -0.31f + u, 1.02f + d, 0.03f, 0.03f, 0.12f, 220, 50, 40);
         BC(0.30f, -0.31f + u, 1.24f + d, 0.01f, 0.01f, 0.12f, 180, 180, 190);
         BC(0.30f, -0.31f + u, 1.37f + d, 0.012f, 0.012f, 0.012f, 90, 90, 100);
@@ -1027,6 +1442,57 @@ static int aimLift(void) {
     return sqrtf(sx * sx + sy * sy) - r < 30.0f;
 }
 
+// ================= Mesa de ferramentas =================
+static const float TBX = 3.0f, TBZ = 0.2f;
+
+static void toolModel(int t, float x, float y, float z) {
+    switch (t) {
+    case 0:
+        BX(x, y, z - 0.1f, 0.03f, 0.03f, 0.1f, 220, 50, 40);
+        BX(x, y, z + 0.1f, 0.01f, 0.01f, 0.1f, 180, 180, 190);
+        break;
+    case 1:
+        BX(x, y, z, 0.012f, 0.012f, 0.24f, 170, 170, 185);
+        BX(x, y, z + 0.1f, 0.11f, 0.012f, 0.012f, 170, 170, 185);
+        BX(x, y, z + 0.24f, 0.03f, 0.03f, 0.03f, 120, 120, 130);
+        break;
+    case 2:
+        BX(x, y, z - 0.04f, 0.015f, 0.012f, 0.19f, 200, 200, 210);
+        BX(x, y, z + 0.17f, 0.035f, 0.025f, 0.035f, 160, 160, 170);
+        break;
+    default:
+        BX(x, y, z, 0.012f, 0.01f, 0.22f, 190, 190, 200);
+        BX(x, y, z + 0.22f, 0.04f, 0.01f, 0.035f, 190, 190, 200);
+        BX(x, y, z + 0.25f, 0.015f, 0.012f, 0.015f, 40, 40, 45);
+        break;
+    }
+}
+
+static void drawTable(int hand) {
+    BX(TBX, 0.86f, TBZ, 0.8f, 0.03f, 0.4f, 150, 110, 60);
+    for (int k = 0; k < 4; k++)
+        BX(TBX + ((k & 1) ? 0.72f : -0.72f), 0.42f, TBZ + ((k & 2) ? 0.32f : -0.32f), 0.04f, 0.42f, 0.04f, 110, 80, 40);
+    for (int i = 0; i < 4; i++) {
+        float x = TBX - 0.54f + i * 0.36f;
+        BX(x, 0.895f, TBZ, 0.1f, 0.004f, 0.3f, 60, 60, 70);      // lugar de cada chave
+        if (hand != i) toolModel(i, x, 0.915f, TBZ - 0.05f);
+    }
+}
+
+static int aimTool(void) {
+    int best = -1;
+    float bs = 30.0f;
+    for (int i = 0; i < 4; i++) {
+        float s, u, d;
+        tr(TBX - 0.54f + i * 0.36f, 0.95f, TBZ, &s, &u, &d);
+        if (d < 0.3f || d > 5.0f) continue;
+        float sx = s / d * FOC, sy = u / d * FOC;
+        float sc = sqrtf(sx * sx + sy * sy) - 0.18f / d * FOC;
+        if (sc < bs) { bs = sc; best = i; }
+    }
+    return best;
+}
+
 // ================= Mira =================
 static int aim(void) {
     int best = -1;
@@ -1051,7 +1517,8 @@ static int aim(void) {
 
 // ================= Trabalhos (clientes) =================
 typedef struct {
-    const char *name, *who;
+    char name[32];
+    const char *who;
     int type, r, g, b, nb, pay, done;
     const char *l1, *l2;
     int shirt[3];
@@ -1162,7 +1629,7 @@ static void genOffer(Offer *o) {
     o->type = rand() % NV;
     o->r = 50 + rand() % 180; o->g = 50 + rand() % 180; o->b = 50 + rand() % 180;
     buildInto(tmp, &tn, o->type, 0);
-    o->defects = 1 + rand() % (tn < 6 ? tn : 6);
+    o->defects = 1 + rand() % (tn < 9 ? tn : 9);
     memset(o->brk, 0, sizeof(o->brk));
     int c = 0;
     while (c < o->defects) { int k = rand() % tn; if (!o->brk[k]) { o->brk[k] = 1; c++; } }
@@ -1196,12 +1663,45 @@ static void deliverCalc(int c, int *nb0, int *okc, int *bad, int *pay) {
     if (p < 0) p = 0;
     *nb0 = n0; *okc = ok; *bad = bd; *pay = p;
 }
-static void markDone(int c) {
-    J[c].done = 1;
-    int all = 1;
-    for (int i = 0; i < NJ; i++) if (!J[i].done) all = 0;
-    if (all) for (int i = 0; i < NJ; i++) J[i].done = 0;
+// ---------- servicos sorteados ----------
+static const char *CN[8] = {"VERDE", "AZUL", "VERMELHO", "AMARELO", "BRANCO", "PRATA", "PRETO", "LARANJA"};
+static const int CP[8][3] = {{60, 170, 90}, {60, 90, 200}, {200, 50, 45}, {240, 190, 40}, {230, 230, 235}, {170, 170, 185}, {50, 50, 58}, {230, 130, 40}};
+static const char *WHO[12] = {"DONA MARTA", "SEU ZE", "BRUNO", "SR. CARLOS", "LUCIA", "DIRETOR PAULO",
+                              "TIAO", "ANA", "JOAO", "DONA ROSA", "MARCOS", "CLARA"};
+static const char *LN[NV][4][2] = {
+    {{"BATI MEU CARRO ONTEM, ESTA FEIO.", "CONSEGUE ARRUMAR?"}, {"MEU CARRO NAO QUER PEGAR HOJE.", "PODE DAR UMA OLHADA?"},
+     {"TEM UM BARULHO ESTRANHO NO CARRO.", "SERA QUE E GRAVE?"}, {"PRECISO DO CARRO PARA TRABALHAR.", "CONSEGUE FAZER RAPIDO?"}},
+    {{"ESSE FUSCA ERA DO MEU AVO.", "PRECISA FICAR COMO NOVO!"}, {"MEU FUSCA ESTA SEMPRE FALHANDO.", "SO VOCE PODE SALVAR!"},
+     {"QUERO LEVAR O FUSCA A UM ENCONTRO.", "DEIXA ELE IMPECAVEL?"}, {"ELE BALANCA MUITO NA ESTRADA.", "ACHO QUE E A SUSPENSAO."}},
+    {{"A CAMINHONETE FAZ UM BARULHAO.", "DA PRA DAR UMA OLHADA?"}, {"CARREGUEI DEMAIS E ELA QUEBROU.", "PODE ARRUMAR PRA MIM?"},
+     {"PRECISO BUSCAR MATERIAL AMANHA.", "CONSEGUE DEIXAR PRONTA?"}, {"ESTA SOLTANDO FUMACA PRETA.", "O QUE SERA?"}},
+    {{"O ONIBUS DA ESCOLA QUEBROU.", "PRECISO DELE NA SEGUNDA!"}, {"A EXCURSAO E NO FIM DE SEMANA.", "O ONIBUS PRECISA FUNCIONAR!"},
+     {"O MOTOR DO ONIBUS ESTA FALHANDO.", "CONSEGUE CONSERTAR?"}, {"TEM 40 PASSAGEIROS ESPERANDO.", "ARRUMA RAPIDO, POR FAVOR!"}},
+    {{"MEU CAMINHAO PAROU NA ESTRADA.", "CONSEGUE ARRUMAR HOJE?"}, {"TENHO UMA ENTREGA URGENTE.", "O CAMINHAO TA COM PROBLEMA."},
+     {"O ESCAPAMENTO ESTA SOLTANDO FUMACA.", "DA PARA CONSERTAR?"}, {"A SUSPENSAO CEDEU COM A CARGA.", "PRECISO DELE FUNCIONANDO!"}},
+    {{"CAI DE MOTO E ELA ENTORTOU.", "TEM CONSERTO?"}, {"MINHA MOTO NAO LIGA DE MANHA.", "VOCE ENTENDE DE MOTO?"},
+     {"ELA ESTA FAZENDO UM RUIDO ESTRANHO.", "PODE VERIFICAR?"}, {"QUERO DEIXAR ELA NOVINHA.", "QUANTO TEMPO LEVA?"}},
+};
+static const int NBMAX[NV] = {7, 7, 8, 10, 10, 5};
+static const int PBASE[NV] = {250, 300, 400, 700, 800, 200};
+
+static void genJob(Job *j) {
+    int t = rand() % NV, c = rand() % 8, v = rand() % 4;
+    j->type = t;
+    j->r = CP[c][0]; j->g = CP[c][1]; j->b = CP[c][2];
+    sprintf(j->name, "%s %s", VN[t], CN[c]);
+    j->nb = 2 + rand() % (NBMAX[t] - 1);
+    j->pay = (PBASE[t] + j->nb * (110 + rand() % 90)) / 10 * 10;
+    j->who = WHO[rand() % 12];
+    j->l1 = LN[t][v][0];
+    j->l2 = LN[t][v][1];
+    j->shirt[0] = 40 + rand() % 180; j->shirt[1] = 40 + rand() % 180; j->shirt[2] = 40 + rand() % 180;
+    j->skin = rand() % 3;
+    j->done = 0;
 }
+
+// ao entregar um servico, ele e trocado por outro sorteado
+static void markDone(int c) { genJob(&J[c]); }
 
 // ================= Interface =================
 static void endframe(void) {
@@ -1332,7 +1832,7 @@ static void screenTuto(int page) {
     static const char *L[6][4] = {
         {"ANALOGICO ESQUERDO: ANDAR", "ANALOGICO DIREITO: OLHAR", "MIRE NA PECA PARA SELECIONAR", "O CONTORNO AMARELO MOSTRA A PECA"},
         {"BOLINHA ABRE E FECHA CAPO E PORTAS.", "MOTOR E BATERIA: ABRA O CAPO.", "AMORTECEDOR E ESCAPAMENTO: SUBA", "O CARRO NO PAINEL DO ELEVADOR."},
-        {"L1 E R1 TROCAM DE CHAVE.", "PHILIPS: CAPO, PORTAS, FAROIS, RADIADOR", "RODA: RODAS  CATRACA: MOTOR, BATERIA", "BOCA: AMORTECEDOR E ESCAPAMENTO"},
+        {"PEGUE A CHAVE NA MESA (BOLINHA).", "PHILIPS: CAPO, PORTAS, FAROIS, ETC", "RODA: RODAS  CATRACA: MOTOR, CAMBIO", "BOCA: SUSPENSAO, FREIOS, TANQUE"},
         {"X AFROUXA UM PARAFUSO.", "TUDO SOLTO? X TIRA A PECA.", "PARA APERTAR: SEGURE QUADRADO", "E GIRE O ANALOGICO DIREITO."},
         {"SELECT ABRE A LOJA DE PECAS.", "COMPRE A PECA DO SEU VEICULO.", "COM A PECA NO ESTOQUE, MIRE NO", "ESPACO VAZIO E APERTE BOLINHA."},
         {"MIRE NO RADIO E APERTE BOLINHA.", "R3 E L3 TAMBEM FUNCIONAM.", "START: PAUSA, ENTREGAR O CARRO,", "GARAGEM E CARROS USADOS."}};
@@ -1476,6 +1976,8 @@ static void screenTest(unsigned pr, int lx, int ly, int rx, int ry, int xs) {
     }
     ptext(24, 334, xs == 2 ? "XBOX 360 USB: CONECTADA" : xs == 1 ? "XBOX 360 USB: DRIVER OK, SEM MANETE" : "XBOX 360 USB: DRIVER NAO ATIVO",
           2, xs == 2 ? COL(90, 230, 110) : COL(255, 160, 90));
+    ptext(24, 350, audio_status() ? "AUDIO: FUNCIONANDO (X, O, QUADRADO, TRIANGULO TOCAM SONS)" : "AUDIO: NAO INICIOU", 1,
+          audio_status() ? COL(90, 230, 110) : COL(255, 160, 90));
     ptext(24, 362, "SE O PONTO NAO MEXE, O ANALOGICO NAO ESTA CHEGANDO.", 1, COL(200, 200, 215));
     ptext(24, 376, "NO EMULADOR, MAPEIE A MANETE NAS CONFIGURACOES DELE.", 1, COL(200, 200, 215));
     hintbar("ST=+|SE=VOLTAR");
@@ -1664,6 +2166,7 @@ int main(void) {
     }
     int xok = x360_init();
     audio_init();
+    sfx(SFX_BELL);
 
     gs = gsKit_init_global();
     gs->PSM = GS_PSM_CT24;
@@ -1677,7 +2180,8 @@ int main(void) {
 
     int state = S_TITLE, menu = 0, lsel = 0, cur = -1, msgt = 0;
     int shtab = 0, shsel = 0, shopback = S_TITLE, tpage = 0, talkJob = 0, talkT = 0;
-    int money = 1000, level = 0, act = 0, haveAng = 0, tool = 0, warn = 0, warnk = 0, tq = 0;
+    int money = 1000, level = 0, act = 0, haveAng = 0, tool = -1, warn = 0, warnk = 0, tq = 0;
+    int seeded = 0;
     float lastAng = 0, prog = 0, stickx = 0, sticky = 0;
     int psel = 0, dsel = 0, gsel = 0, dmsg = 0, dmt = 0, pamt = 0, pmt = 0, lback = S_TITLE;
     unsigned prev = 0, frame = 0;
@@ -1718,6 +2222,12 @@ int main(void) {
             if (mh & PAD_DOWN) { menu = (menu + 1) % 6; sfx(SFX_BLIP); }
             if (hit & PAD_CROSS) {
                 sfx(SFX_CLICK);
+                if (!seeded) { // sorteia os servicos e os carros usados de forma diferente a cada partida
+                    srand(frame * 2654435761u + 977u);
+                    for (int i = 0; i < NJ; i++) genJob(&J[i]);
+                    dealerRefresh();
+                    seeded = 1;
+                }
                 if (menu == 0)      { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; state = S_LIST; }
                 else if (menu == 1) { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; dsel = 0; state = S_DEALER; }
                 else if (menu == 2) { saveOwned(); pushVeh(); lastPrev = -1; lback = S_TITLE; gsel = 0; state = S_GARAGE; }
@@ -1729,6 +2239,10 @@ int main(void) {
             continue;
         }
         if (state == S_TEST) {
+            if (hit & PAD_CROSS) sfx(SFX_CLICK);
+            if (hit & PAD_TRIANGLE) sfx(SFX_BELL);
+            if (hit & PAD_SQUARE) sfx(SFX_RATCHET);
+            if (hit & PAD_CIRCLE) sfx(SFX_BUY);
             if ((pr & PAD_START) && (pr & PAD_SELECT)) state = S_TITLE;
             screenTest(pr, lx, ly, rx, ry, xok ? x360_status() : 0);
             continue;
@@ -1880,7 +2394,7 @@ int main(void) {
                     liftY = 0; liftTarget = 0;
                     cur = talkJob;
                     camx = 0; camz = -2; yaw = 0; pitch = 0; setcam();
-                    haveAng = 0; prog = 0; tool = 0;
+                    haveAng = 0; prog = 0; tool = -1;
                     state = S_GAME;
                     sfx(SFX_BELL);
                     continue;
@@ -1894,13 +2408,12 @@ int main(void) {
         // ================= JOGO =================
         if (hit & PAD_START) { state = S_PAUSE; psel = 0; continue; }
         if (hit & PAD_SELECT) { shopback = S_GAME; shtab = vtype; shsel = 0; shopBuild(shtab); state = S_SHOP; continue; }
-        if (hit & PAD_R1) { tool = (tool + 1) % 4; sfx(SFX_CLICK); }
-        if (hit & PAD_L1) { tool = (tool + 3) % 4; sfx(SFX_CLICK); }
 
         setcam();
         int sel = aim();
         int radioAim = (sel < 0) ? aimRadio() : 0;
         int liftAim = (sel < 0 && !radioAim) ? aimLift() : 0;
+        int toolAim = (sel < 0 && !radioAim && !liftAim) ? aimTool() : -1;
         int tighten = 0;
         if (sel >= 0) {
             Part *p = &P[sel];
@@ -1959,6 +2472,7 @@ int main(void) {
             else { camx = ox; camz = oz; }
         }
         float moved = fabsf(camx - ox) + fabsf(camz - oz);
+        if (moved > 0.01f && (frame % 18) == 0) sfx(SFX_STEP);
 
         // Interacao com a peca mirada
         if (warn > 0) warn--;
@@ -1983,9 +2497,13 @@ int main(void) {
                 }
             }
         }
+        if (toolAim >= 0 && (hit & PAD_CIRCLE)) { // mesa de ferramentas: pega ou guarda a chave
+            tool = (tool == toolAim) ? -1 : toolAim;
+            sfx(SFX_CLICK);
+        }
         if (liftAim && (hit & PAD_CIRCLE)) { // painel do elevador
             liftTarget = (liftTarget > 0.5f) ? 0.0f : LIFTMAX;
-            sfx(liftTarget > 0.5f ? SFX_OPEN : SFX_CLOSE);
+            sfx(SFX_LIFT);
         }
         if (radioAim) { // radio da oficina
             if (hit & PAD_CIRCLE) { radio_toggle(); sfx(SFX_CLICK); }
@@ -2029,6 +2547,7 @@ int main(void) {
         drawVehicleAt(liftY);
         drawUpgrades(level);
         drawLift(liftY);
+        drawTable(tool);
         drawRadio(frame);
         flush(1);
         zlines = 0;
@@ -2041,6 +2560,7 @@ int main(void) {
         }
         if (radioAim) wirebox(RDX, RDY, RDZ, 0.2f, 0.25f, 0.5f, COL(255, 230, 0));
         if (liftAim) wirebox(LCX, LCY, LCZ, 0.2f, 0.3f, 0.2f, COL(255, 230, 0));
+        if (toolAim >= 0) wirebox(TBX - 0.54f + toolAim * 0.36f, 0.95f, TBZ, 0.14f, 0.1f, 0.3f, COL(255, 230, 0));
         zlines = 1;
         float bob = (moved > 0.0f) ? sinf(frame * 0.3f) * 0.012f : 0.0f;
         float ext = 0.0f;
@@ -2061,7 +2581,7 @@ int main(void) {
         else sprintf(buf, "OFICINA NIVEL %d", level);
         ptext(20, 54, buf, 1, COL(120, 200, 255));
         panel(W - 244, 6, 236, 64);
-        sprintf(buf, "CHAVE: %s", TN[tool]);
+        sprintf(buf, "CHAVE: %s", tool >= 0 ? TN[tool] : "NENHUMA");
         ptext(W - 232, 14, buf, 1, COL(255, 230, 0));
         if (radio_state()) sprintf(buf, "RADIO: LIGADO  MUSICA %d", radio_song());
         else sprintf(buf, "RADIO: DESLIGADO");
@@ -2079,6 +2599,12 @@ int main(void) {
             ptext(134, 374, "BOLINHA: LIGAR/DESLIGAR", 1, COL(180, 200, 255));
             ptext(134, 388, "QUADRADO: PROXIMA MUSICA", 1, COL(180, 200, 255));
         }
+        if (toolAim >= 0) {
+            panel(120, 322, 400, 86);
+            ptext(134, 332, TN[toolAim], 2, WHITE);
+            ptext(134, 358, tool == toolAim ? "NA SUA MAO" : "NA MESA DE FERRAMENTAS", 1, COL(200, 200, 200));
+            ptext(134, 374, tool == toolAim ? "BOLINHA: GUARDAR NA MESA" : "BOLINHA: PEGAR ESTA CHAVE", 1, COL(180, 200, 255));
+        }
         if (liftAim) {
             panel(120, 322, 400, 86);
             ptext(134, 332, "ELEVADOR", 2, WHITE);
@@ -2095,7 +2621,7 @@ int main(void) {
             Part *p = &P[sel];
             if (p->st != 2 && p->tight < p->nb) {
                 if (tool != KTOOL[p->kind]) {
-                    sprintf(buf, "TROQUE A CHAVE (L1/R1): %s", TN[KTOOL[p->kind]]);
+                    sprintf(buf, "PEGUE NA MESA: %s", TN[KTOOL[p->kind]]);
                     ctext(262, buf, 2, COL(255, 120, 80));
                 } else {
                     ctext(246, "APERTAR PARAFUSO", 2, COL(255, 230, 0));
@@ -2126,7 +2652,7 @@ int main(void) {
                 if (openable(p->kind)) ptext(250, 362, p->open ? "ABERTO" : "FECHADO", 1, COL(180, 200, 255));
             }
         }
-        hintbar("X=AFROUXAR|Q=APERTAR|O=ABRIR/INSTALAR|L1=CHAVE|R1=CHAVE|ST=PAUSA");
+        hintbar("X=AFROUXAR|Q=APERTAR|O=ABRIR/INSTALAR/PEGAR|ST=PAUSA");
         endframe();
     }
     return 0;

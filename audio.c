@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP, NSFX };
+enum { SFX_RATCHET, SFX_PHILIPS, SFX_WHEEL, SFX_OPEN, SFX_CLOSE, SFX_BUY, SFX_ERR, SFX_CLUNK, SFX_CLICK, SFX_BELL, SFX_BLIP, SFX_LIFT, SFX_STEP, NSFX };
 
 extern unsigned char audsrv_irx[];
 extern unsigned int size_audsrv_irx;
@@ -23,7 +23,8 @@ typedef struct { int id, t, len; } Voice;
 static Voice V[NVOICE];
 
 static const int SFXLEN[NSFX] = {
-    RATE / 3, RATE / 5, RATE / 6, RATE / 4, RATE / 6, RATE / 3, RATE / 4, RATE / 5, RATE / 20, RATE / 2, RATE / 25
+    RATE / 3, RATE / 5, RATE / 6, RATE / 4, RATE / 6, RATE / 3, RATE / 4, RATE / 5, RATE / 20, RATE / 2, RATE / 25,
+    RATE * 6 / 5, RATE / 12
 };
 
 static float noise(void) { return (float)(rand() & 0xFFFF) / 32768.0f - 1.0f; }
@@ -50,6 +51,11 @@ static float sfxSample(int id, int t, int len) {
         int per = seg == 0 ? 20 : seg == 1 ? 16 : 12;
         return (((t / per) & 1) ? 0.3f : -0.3f) * e;
     }
+    case SFX_LIFT: { // motor do elevador
+        float env = (t < 1500) ? t / 1500.0f : (e < 0.15f ? e / 0.15f : 1.0f);
+        return ((((t / 130) & 1) ? 0.3f : -0.3f) + (((t / 7) & 1) ? 0.08f : -0.08f)) * env;
+    }
+    case SFX_STEP:      return (noise() * 0.3f + (((t / 200) & 1) ? 0.15f : -0.15f)) * e;
     default:            return (((t / 14) & 1) ? 0.25f : -0.25f) * e; // blip
     }
 }
@@ -139,22 +145,32 @@ void audio_init(void) {
     ok = 1;
 }
 
+int audio_status(void) { return ok; }
+
+static short nextSample(void) {
+    float v = radioOn ? radioSample() * 0.35f : 0.0f;
+    for (int k = 0; k < NVOICE; k++) {
+        if (V[k].len == 0) continue;
+        v += sfxSample(V[k].id, V[k].t, V[k].len) * 0.6f;
+        if (++V[k].t >= V[k].len) V[k].len = 0;
+    }
+    if (v > 1.0f) v = 1.0f;
+    if (v < -1.0f) v = -1.0f;
+    return (short)(v * 20000.0f);
+}
+
+// guarda as amostras que o audsrv ainda nao aceitou e reenvia no proximo quadro
+static short pend[4096];
+static int pendN = 0;
+
 void audio_update(void) {
     if (!ok) return;
-    static short buf[2048];
-    for (int pass = 0; pass < 2; pass++) {
-        if (audsrv_available() < 4096) return;
-        for (int i = 0; i < 2048; i++) {
-            float v = radioOn ? radioSample() * 0.35f : 0.0f;
-            for (int k = 0; k < NVOICE; k++) {
-                if (V[k].len == 0) continue;
-                v += sfxSample(V[k].id, V[k].t, V[k].len) * 0.6f;
-                if (++V[k].t >= V[k].len) V[k].len = 0;
-            }
-            if (v > 1.0f) v = 1.0f;
-            if (v < -1.0f) v = -1.0f;
-            buf[i] = (short)(v * 20000.0f);
-        }
-        audsrv_play_audio((char *)buf, 2048 * 2);
+    while (pendN < 2048) pend[pendN++] = nextSample();
+    int sent = audsrv_play_audio((char *)pend, pendN * 2);
+    if (sent > 0) {
+        int ss = sent / 2;
+        if (ss > pendN) ss = pendN;
+        memmove(pend, pend + ss, (pendN - ss) * 2);
+        pendN -= ss;
     }
 }
